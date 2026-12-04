@@ -1,5 +1,11 @@
 .env
-node_modules
-uploads
-generated-reports
-.local-postgres
+.env.*
+!.env.example
+node_modules/
+uploads/
+generated-reports/
+.local-postgres/
+.firebase/
+coverage/
+*.log
+/cookies.txt

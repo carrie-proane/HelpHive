@@ -1,0 +1,14 @@
+**
+!backend/
+!backend/**
+!frontend/
+!frontend/public/
+!frontend/public/**
+backend/node_modules
+backend/.env
+backend/.env.*
+backend/generated-reports
+backend/uploads
+backend/tests
+backend/**/*.log
+backend/Dockerfile

@@ -1,17 +1,9 @@
 const fs = require("fs/promises");
-const fsSync = require("fs");
 const path = require("path");
-const dotenv = require("dotenv");
+const { loadLocalEnvironment } = require("../config/environment");
 const { Pool } = require("pg");
 
-for (const envFilePath of [
-  path.join(__dirname, "..", ".env"),
-  path.join(__dirname, "..", "..", ".env")
-]) {
-  if (fsSync.existsSync(envFilePath)) {
-    dotenv.config({ path: envFilePath, override: false });
-  }
-}
+loadLocalEnvironment();
 
 async function main() {
   const pool = new Pool({

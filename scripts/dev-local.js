@@ -3,7 +3,7 @@ const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 
 const repoRoot = path.resolve(__dirname, "..");
-const pgBinDir = process.env.PG_BIN_DIR || "/usr/lib/postgresql/17/bin";
+const pgBinDir = process.env.PG_BIN_DIR || findPostgresBinDir();
 const pgDataDir = path.join(repoRoot, ".local-postgres");
 const pgLogFile = path.join(pgDataDir, "postgres.log");
 const pgPort = Number(process.env.KINDRED_PG_PORT || 55432);
@@ -14,6 +14,11 @@ const databaseUrl =
 
 let postgresStartedHere = false;
 let appProcess = null;
+
+function findPostgresBinDir() {
+  const result = spawnSync("pg_config", ["--bindir"], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : "/usr/lib/postgresql/17/bin";
+}
 
 function binaryPath(name) {
   return path.join(pgBinDir, name);
@@ -41,7 +46,7 @@ function ensurePgBinaries() {
   const required = ["initdb", "pg_ctl", "psql", "createdb", "pg_isready"];
   for (const name of required) {
     if (!fs.existsSync(binaryPath(name))) {
-      throw new Error(`Missing PostgreSQL binary: ${binaryPath(name)}`);
+      throw new Error(`Missing PostgreSQL binary: ${binaryPath(name)}. Set PG_BIN_DIR to your PostgreSQL server's bin directory.`);
     }
   }
 }

@@ -47,10 +47,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /usr/src/app/backend
 
 COPY backend/package*.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY backend/. ./
-COPY frontend ../frontend
+COPY frontend/public ../frontend/public
 
 EXPOSE 8080
 
