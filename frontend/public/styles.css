@@ -2414,7 +2414,7 @@ textarea {
   inset: 0;
   background:
     linear-gradient(180deg, var(--hero-surface-a), var(--hero-surface-b)),
-    url("./065511da-2380-4fcd-a73a-e5da2210d21a.jpeg") center/cover no-repeat;
+    url("./assets/images/impact-background.jpeg") center/cover no-repeat;
   opacity: 0.16;
   z-index: 0;
 }
