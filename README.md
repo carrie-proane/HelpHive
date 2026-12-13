@@ -4,15 +4,16 @@ HelpHive helps NGOs, volunteers, and CSR partners coordinate responses to local 
 
 ## Run locally
 
-From the repository root, use Docker Compose to build the Go backend and start it alongside PostgreSQL and Redis.
+From the repository root, use Docker Compose to build the Go backend and start it alongside PostgreSQL and Redis. Set a signing key to enable sign-in.
 
 ```sh
+export JWT_SECRET="$(openssl rand -hex 32)"
 docker compose up --build
 ```
 
-Open [HelpHive on localhost](http://localhost:3000). The Go server serves the public pages. [Health](http://localhost:3000/api/health) checks the HTTP process and [readiness](http://localhost:3000/api/ready) checks PostgreSQL connectivity.
+Open [HelpHive on localhost](http://localhost:3000). [Health](http://localhost:3000/api/health) checks the HTTP process. Wait for [readiness](http://localhost:3000/api/ready) to report `schemaReady: true` before trying sign-in.
 
-To test sign-in, use an existing HelpHive database with user records and set `JWT_SECRET` to a key of at least 32 bytes before starting the backend. Compose reads the key from the shell or the root `.env` file. The Go preview serves public pages while the database or signing key is unconfigured.
+Startup creates the schema on a fresh database. Compose enables demo seeding by default, and seeding skips databases that already have users. Sign in with `volunteer@helphive.org` and demo password `kindred123`. Set `SEED_DEMO_DATA=false` before starting with a new volume to skip the fixtures. Compose reads settings from the shell or the root `.env` file.
 
 ### Run without Docker
 
@@ -22,11 +23,13 @@ Install Go 1.26 or newer. From the backend directory, run:
 HOST=127.0.0.1 PORT=8081 go run ./cmd/helphive
 ```
 
-Open [the Go preview](http://127.0.0.1:8081). For sign-in, export `DATABASE_URL` and `JWT_SECRET` in the same shell. See the [environment template](.env.example) for example settings.
+Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initialize a PostgreSQL database, `JWT_SECRET` with a key of at least 32 bytes to enable sign-in, and `SEED_DEMO_DATA=true` if you want demo accounts. See the [environment template](.env.example) for example settings.
 
 ## Migration status
 
-The Go backend serves public files, health and readiness probes, sign-in, and current-user lookup. Schema setup, demo seeding, signup, profile updates, intake, task dispatch, dashboard data, and reporting are still being migrated. A fresh PostgreSQL volume can pass the connectivity check while the HelpHive schema is still pending.
+The Go backend serves public files, health and readiness probes, sign-in, and current-user lookup. It initializes the database and can load demo fixtures. Signup, profile updates, intake, task dispatch, dashboard data, and reporting are still being migrated.
+
+The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
 The `orginal/node-backend` branch preserves the Express implementation as a reference for porting and comparing workflows. The Go branch retains the database migrations, demo seed data, OCR language data, CSR report template, and browser JavaScript.
 

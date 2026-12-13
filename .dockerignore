@@ -3,6 +3,11 @@
 !backend/Dockerfile
 !backend/go.mod
 !backend/go.sum
+!backend/bootstrap.go
+!backend/migrations/
+!backend/migrations/*.sql
+!backend/data/
+!backend/data/db.json
 !backend/cmd/
 !backend/cmd/**
 !backend/internal/
