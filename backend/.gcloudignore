@@ -1,7 +1,5 @@
-node_modules
-npm-debug.log
+*.log
 .env
 .env.*
 generated-reports
 uploads
-server.original.js

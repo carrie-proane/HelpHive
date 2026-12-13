@@ -1,78 +1,51 @@
 # HelpHive
 
-HelpHive helps NGOs, volunteers, and CSR partners coordinate responses to local community needs. NGO workers can submit field reports through a web form, survey photo, voice note, or WhatsApp. Administrators can review uncertain reports and dispatch volunteers. CSR partners can track contributions and export impact reports.
+HelpHive helps NGOs, volunteers, and CSR partners coordinate responses to local community needs. NGO workers can submit field reports, administrators can review reports and dispatch volunteers, and CSR partners can track contributions and export impact reports.
 
 ## Run locally
 
-From the repository root, use Docker with the Compose plugin to start the app, PostgreSQL, and Redis.
+From the repository root, use Docker Compose to build the Go backend and start it alongside PostgreSQL and Redis.
 
 ```sh
 docker compose up --build
 ```
 
-Open [HelpHive on localhost](http://localhost:3000) and check [API health](http://localhost:3000/api/health). The backend initializes and seeds the demo database at startup. Wait for `schemaReady` to be `true` before signing in.
+Open [HelpHive on localhost](http://localhost:3000). The Go server serves the public pages. [Health](http://localhost:3000/api/health) checks the HTTP process and [readiness](http://localhost:3000/api/ready) checks PostgreSQL connectivity.
 
-The demo accounts use the password `kindred123`.
-
-| Role | Email |
-| --- | --- |
-| Admin | `admin@helphive.org` |
-| NGO worker | `ngo@helphive.org` |
-| Volunteer | `volunteer@helphive.org` |
-| CSR partner | `csr@helphive.org` |
+To test sign-in, use an existing HelpHive database with user records and set `JWT_SECRET` to a key of at least 32 bytes before starting the backend. Compose reads the key from the shell or the root `.env` file. The Go preview serves public pages while the database or signing key is unconfigured.
 
 ### Run without Docker
 
-With Node.js 20 and PostgreSQL server tools installed, the development script can start a dedicated local database on port 55432. It finds the binaries through `pg_config`. Set `PG_BIN_DIR` to override that location.
+Install Go 1.26 or newer. From the backend directory, run:
 
 ```sh
-npm --prefix backend ci
-npm --prefix backend run dev
+HOST=127.0.0.1 PORT=8081 go run ./cmd/helphive
 ```
 
-The app defaults to port 8080 outside Compose. To use an existing database, copy [the environment template](.env.example) to `.env`, set `DATABASE_URL`, and run `npm --prefix backend start`. The selected database must be writable by the configured PostgreSQL user.
+Open [the Go preview](http://127.0.0.1:8081). For sign-in, export `DATABASE_URL` and `JWT_SECRET` in the same shell. See the [environment template](.env.example) for example settings.
 
-Gemini transcription and extraction require `GEMINI_API_KEY`. WhatsApp replies use the Twilio settings in the environment template. Redis backs the optional dispatch index and can be disabled locally with `DISPATCH_USE_REDIS=false`. The backend uses JSONB for coordinates by default and supports PostGIS through `DB_LOCATION_MODE=postgis`.
+## Migration status
+
+The Go backend serves public files, health and readiness probes, sign-in, and current-user lookup. Schema setup, demo seeding, signup, profile updates, intake, task dispatch, dashboard data, and reporting are still being migrated. A fresh PostgreSQL volume can pass the connectivity check while the HelpHive schema is still pending.
+
+The `orginal/node-backend` branch preserves the Express implementation as a reference for porting and comparing workflows. The Go branch retains the database migrations, demo seed data, OCR language data, CSR report template, and browser JavaScript.
 
 ## Repository layout
 
 ```text
 backend/
-  server.js       Backend startup and HTTP server lifecycle
-  config/         Environment, paths, and dispatch settings
-  database/       PostgreSQL connection, Sequelize models, schema setup, and seed loader
-  domain/         Task, volunteer, need classification, and matching rules
-  http/           Express app, middleware, and feature routes
-  services/       Accounts, tasks, intake, reporting, and dispatch workflows
-  lib/            Shared date, coordinate, and value helpers
-  runtime/        Backend startup state
-  data/           Demo seed data
-  migrations/     SQL migrations
-  templates/      CSR report template
-  scripts/        Database migration command
-  tests/          Backend tests
+  cmd/helphive/   Go entry point and server lifecycle
+  internal/      HTTP routes, PostgreSQL access, configuration, and feature rules
+  data/          Demo seed data
+  migrations/    SQL migrations
+  templates/     CSR report template
+  Dockerfile     Go backend container
 frontend/
-  public/         Served HTML, CSS, browser JavaScript, and image assets
-  design-assets/  Reference imagery outside the published site
-  firebase.json   Firebase Hosting configuration
-scripts/
-  dev-local.js    Local PostgreSQL and app startup
+  public/        Served HTML, CSS, browser JavaScript, and image assets
+  firebase.json  Firebase Hosting configuration
 docker-compose.yml
 ```
 
-## Application flows
+## Checks
 
-| Flow | What to look for |
-| --- | --- |
-| Intake and review | NGO workers submit needs in `report.html`. `/api/manual-need`, `/api/surveys`, `/api/voice`, and `/api/whatsapp` accept reports. Admins review flagged results through `/api/review-queue`. |
-| Volunteer dispatch | `intelligence.html` shows live tasks on a Leaflet map. The backend uses H3 and an optional Redis index for nearby candidates, with live updates over `/dispatch/ws`. |
-| CSR reporting | `impact.html` and `csr-dashboard.html` show contributions and impact. The API exposes company stats and publishes generated reports under `/generated-reports/`. |
-
-## Checks and deployment
-
-```sh
-npm --prefix backend test
-docker compose config --quiet
-```
-
-Express and Firebase Hosting serve the same files from `frontend/public/`. The browser uses the same origin for the API on localhost and the configured Cloud Run endpoint on hosted pages. The backend Dockerfile uses the repository root as its build context.
+Run `go test ./...` and `go vet ./...` from the backend directory. Run `docker compose config --quiet` from the repository root to validate the Compose configuration.
