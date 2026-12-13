@@ -6,21 +6,27 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/carrie-proane/HelpHive/backend/internal/postgres"
 )
 
-// Ready reports whether the Go server can reach PostgreSQL.
+// Ready reports PostgreSQL reachability and schema readiness.
 func Ready(pool *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusServiceUnavailable
 		database := "unconfigured"
+		schemaReady := false
 		if pool != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			defer cancel()
 
 			database = "unavailable"
 			if err := pool.PingContext(ctx); err == nil {
-				status = http.StatusOK
 				database = "reachable"
+				schemaReady = postgres.SchemaReady(ctx, pool)
+				if schemaReady {
+					status = http.StatusOK
+				}
 			}
 		}
 
@@ -28,8 +34,9 @@ func Ready(pool *sql.DB) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(struct {
-			OK       bool   `json:"ok"`
-			Database string `json:"database"`
-		}{OK: status == http.StatusOK, Database: database})
+			OK          bool   `json:"ok"`
+			Database    string `json:"database"`
+			SchemaReady bool   `json:"schemaReady"`
+		}{OK: status == http.StatusOK, Database: database, SchemaReady: schemaReady})
 	}
 }

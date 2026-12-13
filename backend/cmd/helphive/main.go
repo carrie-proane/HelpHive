@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 	"os"
@@ -52,12 +53,24 @@ func run() error {
 		Handler:           httpapi.NewRouter(public, pool, sessions),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	return serve(server)
+	return serve(server, pool, os.Getenv("SEED_DEMO_DATA") == "true")
 }
 
-func serve(server *http.Server) error {
+func serve(server *http.Server, pool *sql.DB, seedDemo bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if pool != nil {
+		setupDone := make(chan struct{})
+		go func() {
+			defer close(setupDone)
+			setupDatabase(ctx, pool, seedDemo)
+		}()
+		defer func() {
+			stop()
+			<-setupDone
+		}()
+	}
 
 	stopped := make(chan error, 1)
 	log.Printf("Starting HelpHive HTTP server on %s", server.Addr)
@@ -77,5 +90,26 @@ func serve(server *http.Server) error {
 			return err
 		}
 		return nil
+	}
+}
+
+func setupDatabase(ctx context.Context, pool *sql.DB, seedDemo bool) {
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+		err := postgres.Bootstrap(attempt, pool, seedDemo)
+		cancel()
+		if err == nil {
+			log.Print("HelpHive database schema is ready")
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("Database setup will retry: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
 	}
 }
