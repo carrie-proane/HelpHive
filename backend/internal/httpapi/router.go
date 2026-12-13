@@ -4,13 +4,16 @@ import (
 	"database/sql"
 	"net/http"
 	"os"
+
+	"github.com/carrie-proane/HelpHive/backend/internal/account"
 )
 
 // NewRouter registers the endpoints served by the Go backend.
-func NewRouter(public *os.Root, pool *sql.DB) http.Handler {
+func NewRouter(public *os.Root, pool *sql.DB, sessions *account.Sessions) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", Health)
 	mux.HandleFunc("GET /api/ready", Ready(pool))
+	registerAccountRoutes(mux, sessions)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/carrie-proane/HelpHive/backend/internal/account"
 	"github.com/carrie-proane/HelpHive/backend/internal/config"
 	"github.com/carrie-proane/HelpHive/backend/internal/httpapi"
 	"github.com/carrie-proane/HelpHive/backend/internal/postgres"
@@ -35,13 +36,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var sessions *account.Sessions
 	if pool != nil {
 		defer pool.Close()
+		if secret := os.Getenv("JWT_SECRET"); secret != "" {
+			sessions, err = account.NewSessions(postgres.NewAccountStore(pool), secret)
+			if err != nil {
+				return err
+			}
+		}
 	}
 
 	server := &http.Server{
 		Addr:              config.HTTPAddress(),
-		Handler:           httpapi.NewRouter(public, pool),
+		Handler:           httpapi.NewRouter(public, pool, sessions),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	return serve(server)
