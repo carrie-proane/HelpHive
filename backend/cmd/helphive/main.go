@@ -1,33 +1,73 @@
 package main
 
 import (
-	"cmp"
+	"context"
 	"log"
-	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"github.com/carrie-proane/HelpHive/backend/internal/config"
 	"github.com/carrie-proane/HelpHive/backend/internal/httpapi"
+	"github.com/carrie-proane/HelpHive/backend/internal/postgres"
 )
 
 func main() {
-	host := cmp.Or(os.Getenv("HOST"), os.Getenv("BIND_HOST"), "0.0.0.0")
-	port := cmp.Or(os.Getenv("PORT"), "8080")
-	server := &http.Server{
-		Addr:              net.JoinHostPort(host, port),
-		Handler:           newHandler(),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	log.Printf("Starting HelpHive HTTP server on %s", server.Addr)
-	if err := server.ListenAndServe(); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func newHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", httpapi.Health)
-	return mux
+func run() error {
+	public, err := config.OpenPublicRoot()
+	if err != nil {
+		return err
+	}
+	defer public.Close()
+
+	databaseURL, err := config.DatabaseURL()
+	if err != nil {
+		return err
+	}
+	pool, err := postgres.Open(databaseURL)
+	if err != nil {
+		return err
+	}
+	if pool != nil {
+		defer pool.Close()
+	}
+
+	server := &http.Server{
+		Addr:              config.HTTPAddress(),
+		Handler:           httpapi.NewRouter(public, pool),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	return serve(server)
+}
+
+func serve(server *http.Server) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	stopped := make(chan error, 1)
+	log.Printf("Starting HelpHive HTTP server on %s", server.Addr)
+	go func() {
+		stopped <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-stopped:
+		return err
+	case <-ctx.Done():
+		stop()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			return err
+		}
+		return nil
+	}
 }
