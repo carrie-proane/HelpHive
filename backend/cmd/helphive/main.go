@@ -2,12 +2,13 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/carrie-proane/HelpHive/backend/internal/httpapi"
 )
 
 func main() {
@@ -27,9 +28,6 @@ func main() {
 
 func newHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
-	})
+	mux.HandleFunc("GET /api/health", httpapi.Health)
 	return mux
 }
