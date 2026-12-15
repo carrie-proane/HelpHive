@@ -31,6 +31,24 @@ func InferNeedType(description string) string {
 	return "volunteer"
 }
 
+func NormalizeNeedType(value, description string) string {
+	candidate := values.NormalizeToken(value)
+	if candidate == "" {
+		return InferNeedType(description)
+	}
+	for _, entry := range needKeywords {
+		if candidate == entry.kind {
+			return entry.kind
+		}
+	}
+	for _, entry := range needKeywords {
+		if strings.Contains(candidate, entry.kind) || containsAny(candidate, entry.words...) {
+			return entry.kind
+		}
+	}
+	return InferNeedType(candidate + " " + description)
+}
+
 func InferSeverity(description string) string {
 	normalized := strings.ToLower(description)
 	switch {
