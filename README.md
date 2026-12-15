@@ -29,7 +29,9 @@ Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initializ
 
 The Go backend serves public files, health and readiness probes, and account workflows. It initializes the database and can load demo fixtures. Visitors can sign up as volunteers, NGO workers, or corporate partners. Signed-in users can edit their profiles and view the leaderboard. Administrators can look up user trust scores.
 
-NGO workers and administrators can submit manual reports and vet high-impact tasks. Administrators can approve, correct, or reject existing items in the review queue, including the seeded demo review. Survey OCR, audio and WhatsApp intake, task dispatch, other dashboard data, and CSR reporting are still being migrated.
+NGO workers and administrators can submit manual reports and vet high-impact tasks. Administrators can approve, correct, or reject existing items in the review queue, including the seeded demo review. Approved tasks appear in the live task list. Volunteers can join a task and complete it with feedback, which updates the reporter's trust and awards points.
+
+Survey OCR, audio and WhatsApp intake, verified task submission and confirmations, live dispatch, other dashboard data, and CSR reporting are still being migrated.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
