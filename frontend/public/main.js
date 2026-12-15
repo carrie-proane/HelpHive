@@ -3172,12 +3172,16 @@ async function initAdminPage() {
 
   async function refreshAdmin() {
     try {
-      const [summaryData, reviewData] = await Promise.all([
-        apiFetch("/api/admin-summary"),
-        apiFetch("/api/review-queue")
+      const [summaryResult, reviewResult] = await Promise.allSettled([
+        summary || alertStack ? apiFetch("/api/admin-summary") : null,
+        reviewQueue ? apiFetch("/api/review-queue") : null
       ]);
+      const summaryData = summaryResult.value;
+      const reviewData = reviewResult.value;
 
-      if (summary) {
+      if (summary && !summaryData) {
+        summary.innerHTML = renderEmptyState("The admin summary is unavailable.");
+      } else if (summary) {
         summary.innerHTML = summaryData.metrics
           .map(
             (metric, index) => `
@@ -3191,7 +3195,9 @@ async function initAdminPage() {
           .join("");
       }
 
-      if (alertStack) {
+      if (alertStack && !summaryData) {
+        alertStack.innerHTML = renderEmptyState("Admin alerts are unavailable.");
+      } else if (alertStack) {
         alertStack.innerHTML = summaryData.alerts.length
           ? summaryData.alerts
             .map(
@@ -3211,7 +3217,9 @@ async function initAdminPage() {
           : renderEmptyState("No live alerts need admin attention.");
       }
 
-      if (reviewQueue) {
+      if (reviewQueue && !reviewData) {
+        reviewQueue.innerHTML = renderEmptyState("The review queue is unavailable.");
+      } else if (reviewQueue) {
         reviewQueue.innerHTML = reviewData.items.length
           ? reviewData.items
             .map(
@@ -3920,8 +3928,9 @@ async function initReportPage() {
         if (manualResult) {
           manualResult.innerHTML = `
             <strong>Need created</strong>
-            <p class="helper-copy">${result.need.title}</p>
-            <p>${result.need.description}</p>
+            <p class="helper-copy">${escapeHtml(result.need.title)}</p>
+            <p>${escapeHtml(result.need.description)}</p>
+            ${result.need.status === "pending_vetting" ? "<p>Awaiting coordinator vetting.</p>" : ""}
           `;
         }
         showGlobalBanner("Manual report saved to the intake lane.", "success");
@@ -4340,8 +4349,14 @@ async function initAdminVettingAndSOS() {
 
   async function refreshVettingAndSOS() {
     try {
-      if (vettingStack) {
-        const data = await apiFetch("/api/coordinators/vetting-queue");
+      const [vetting, sos] = await Promise.allSettled([
+        vettingStack ? apiFetch("/api/coordinators/vetting-queue") : null,
+        sosStack ? apiFetch("/api/sos/active") : null
+      ]);
+      if (vettingStack && !vetting.value) {
+        vettingStack.innerHTML = renderEmptyState("The vetting queue is unavailable.");
+      } else if (vettingStack) {
+        const data = vetting.value;
         vettingStack.innerHTML = (data.items || []).length
           ? data.items.map(item => `
             <article class="task-card compact urgent">
@@ -4361,8 +4376,10 @@ async function initAdminVettingAndSOS() {
           : `<div class="empty-state"><p>No tasks awaiting vetting.</p></div>`;
       }
 
-      if (sosStack) {
-        const data = await apiFetch("/api/sos/active");
+      if (sosStack && !sos.value) {
+        sosStack.innerHTML = renderEmptyState("SOS alerts are unavailable.");
+      } else if (sosStack) {
+        const data = sos.value;
         sosStack.innerHTML = (data.alerts || []).length
           ? data.alerts.map(alert => `
             <article class="task-card compact critical sos-alert-card">
