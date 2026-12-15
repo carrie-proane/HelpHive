@@ -1186,6 +1186,7 @@ async function apiFetch(url, options = {}) {
     const error = new Error(
       typeof payload === "string" ? payload : payload.error || "Request failed"
     );
+    error.status = response.status;
     error.payload = payload;
     throw error;
   }
@@ -1613,11 +1614,12 @@ function taskActionButtons(task, currentUser, options = {}) {
     roleKey === "ngo_admin" ||
     roleKey === "ngo_worker" ||
     isAssigned;
+  const isLive = task.status === "open" || task.status === "in_progress";
 
   const actions = [];
 
-  if (canVolunteer && !isAssigned && task.status !== "completed") {
-    if (dispatchMode === "volunteer_choice") {
+  if (canVolunteer && !isAssigned && isLive) {
+    if (dispatchMode === "volunteer_choice" && !task.manualAssignment) {
       actions.push(
         `<button class="cta-button" type="button" data-task-action="accept" data-task-id="${escapeHtml(task.id)}">Accept</button>`
       );
@@ -1628,7 +1630,7 @@ function taskActionButtons(task, currentUser, options = {}) {
     }
   }
 
-  if (canComplete && task.status !== "completed") {
+  if (canComplete && isLive) {
     actions.push(
       `<button class="ghost-button" type="button" data-task-action="complete" data-task-id="${escapeHtml(task.id)}">Mark complete</button>`
     );
@@ -2251,13 +2253,10 @@ async function initIntelligencePage(currentUser) {
 
   async function refreshTasks() {
     try {
-      const tasksUrl = (roleKey === "volunteer" && dispatchMode === "volunteer_choice")
-        ? `/api/tasks/nearby`
-        : `/api/tasks`;
-        
+      const useNearby = roleKey === "volunteer" && dispatchMode === "volunteer_choice";
       const [taskData, overview] = await Promise.all([
-        apiFetch(tasksUrl),
-        apiFetch("/api/overview")
+        loadTaskList(useNearby),
+        summaryList ? apiFetch("/api/overview").catch(() => null) : null
       ]);
 
       const tasks = taskData.tasks || [];
@@ -2268,12 +2267,14 @@ async function initIntelligencePage(currentUser) {
         taskList.innerHTML = renderOrderedTaskList(tasks, currentUser);
       }
 
-      if (summaryList) {
+      if (summaryList && overview) {
         summaryList.innerHTML = `
           <li><span>Open needs</span><strong>${overview.openNeeds}</strong></li>
           <li><span>Critical clusters</span><strong>${overview.criticalClusters}</strong></li>
           <li><span>Volunteer readiness</span><strong>${overview.volunteerReadiness}</strong></li>
         `;
+      } else if (summaryList) {
+        summaryList.innerHTML = "<li>Overview metrics are unavailable.</li>";
       }
 
       if (volunteerSummary) {
@@ -2286,10 +2287,10 @@ async function initIntelligencePage(currentUser) {
             .map(
               (task) => `
                   <li>
-                    <span>${task.title}</span>
+                    <span>${escapeHtml(task.title)}</span>
                     <strong>${roleKey === "volunteer"
                   ? `${Math.round(task.currentUserMatch?.score || 0)} fit score`
-                  : task.assignedUsers.map((user) => user.name).join(", ") || "Pending"
+                  : escapeHtml(joinNameList(task.assignedUsers, "Pending"))
                 }</strong>
                   </li>
                 `
@@ -2307,6 +2308,20 @@ async function initIntelligencePage(currentUser) {
     } catch (error) {
       showGlobalBanner(error.message || "Could not load live task data.", "error");
     }
+  }
+
+  async function loadTaskList(useNearby) {
+    if (useNearby) {
+      try {
+        return await apiFetch("/api/tasks/nearby");
+      } catch (error) {
+        if (error.status !== 404) {
+          throw error;
+        }
+      }
+    }
+    const data = await apiFetch("/api/tasks");
+    return { tasks: (data.tasks || []).map((task) => ({ ...task, manualAssignment: true })) };
   }
 
   document.addEventListener("click", async (event) => {
@@ -4210,14 +4225,17 @@ function openFeedbackModal(taskId, onSubmit) {
   modal.querySelector("#feedbackCancelBtn").addEventListener("click", closeModal);
   modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
 
-  modal.querySelector("#feedbackSubmitBtn").addEventListener("click", async () => {
+  const submitButton = modal.querySelector("#feedbackSubmitBtn");
+  submitButton.addEventListener("click", async () => {
     const comments = document.getElementById("feedbackComments")?.value || "";
+    submitButton.disabled = true;
     try {
       await onSubmit({ rating, verified, comments });
+      closeModal();
     } catch (error) {
+      submitButton.disabled = false;
       showGlobalBanner(error.message || "Could not submit feedback.", "error");
     }
-    closeModal();
   });
 }
 
