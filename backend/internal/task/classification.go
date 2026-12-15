@@ -1,0 +1,82 @@
+package task
+
+import (
+	"math"
+	"strings"
+
+	"github.com/carrie-proane/HelpHive/backend/internal/values"
+)
+
+// Ordering matters when descriptions contain keywords from several categories.
+var needKeywords = []struct {
+	kind  string
+	words []string
+}{
+	{"water", []string{"water", "tanker", "refill", "purification", "drinking water", "contaminated well", "well water", "पाणी", "पेयजल", "बोरवेल", "पाण्याची टंचाई"}},
+	{"sanitation", []string{"sanitation", "waste", "garbage", "overflow", "drain", "toilet", "cleaning", "कचरा", "गटार", "सांडपाणी", "घाण"}},
+	{"volunteer", []string{"volunteer", "helper", "support staff", "community support", "स्वयंसेवक", "सहाय्यक"}},
+	{"medical", []string{"medical", "medicine", "doctor", "clinic", "fever", "triage", "hospital", "दवा", "औषध", "उलटी", "दस्त", "illness", "symptoms"}},
+	{"food", []string{"food", "ration", "meal", "kitchen", "hunger", "groceries", "राशन", "अन्न", "भोजन"}},
+	{"shelter", []string{"shelter", "housing", "roof", "sleeping", "eviction", "आश्रय"}},
+	{"education", []string{"school", "education", "student", "supplies", "शाळा"}},
+}
+
+func InferNeedType(description string) string {
+	normalized := strings.ToLower(description)
+	for _, entry := range needKeywords {
+		if containsAny(normalized, entry.words...) {
+			return entry.kind
+		}
+	}
+	return "volunteer"
+}
+
+func InferSeverity(description string) string {
+	normalized := strings.ToLower(description)
+	switch {
+	case containsAny(normalized, "critical", "emergency", "urgent help", "immediate", "severe", "no water", "medical emergency"):
+		return "critical"
+	case containsAny(normalized, "urgent", "today", "soon", "backlog", "shortage", "delay"):
+		return "urgent"
+	case containsAny(normalized, "stable", "routine", "regular", "planned", "follow up"):
+		return "stable"
+	default:
+		return "urgent"
+	}
+}
+
+func NormalizeSeverity(value string) string {
+	switch severity := values.NormalizeToken(value); severity {
+	case "critical", "urgent", "stable":
+		return severity
+	default:
+		return "stable"
+	}
+}
+
+func InferPeopleServed(kind, severity string) int {
+	base := 22.0
+	switch kind {
+	case "food":
+		base = 28
+	case "medical":
+		base = 18
+	}
+	switch severity {
+	case "critical":
+		return int(math.Round(base * 1.5))
+	case "urgent":
+		return int(math.Round(base * 1.2))
+	default:
+		return int(base)
+	}
+}
+
+func containsAny(text string, keywords ...string) bool {
+	for _, keyword := range keywords {
+		if strings.Contains(text, keyword) {
+			return true
+		}
+	}
+	return false
+}
