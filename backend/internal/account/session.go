@@ -58,6 +58,10 @@ type User struct {
 type Store interface {
 	FindForLogin(ctx context.Context, email, alias string) (User, string, error)
 	FindByID(ctx context.Context, id string) (User, error)
+	CreateAccount(ctx context.Context, input SignupInput, passwordHash string) (User, error)
+	UpdateProfile(ctx context.Context, id string, input ProfileUpdate) (User, error)
+	Leaderboard(ctx context.Context) ([]LeaderboardEntry, error)
+	Trust(ctx context.Context, id string) (TrustMetrics, error)
 }
 
 type Session struct {
@@ -94,7 +98,10 @@ func (s *Sessions) SignIn(ctx context.Context, email, password string) (Session,
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), passwordBytes); err != nil || missing {
 		return Session{}, ErrInvalidCredentials
 	}
+	return s.newSession(user)
+}
 
+func (s *Sessions) newSession(user User) (Session, error) {
 	now := time.Now()
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		Role:      user.Role,

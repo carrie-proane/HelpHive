@@ -14,7 +14,6 @@ import (
 
 	"github.com/carrie-proane/HelpHive/backend/internal/account"
 	"github.com/carrie-proane/HelpHive/backend/internal/geo"
-	"github.com/carrie-proane/HelpHive/backend/internal/values"
 	"github.com/carrie-proane/HelpHive/backend/internal/volunteer"
 )
 
@@ -57,9 +56,55 @@ func (s AccountStore) FindForLogin(ctx context.Context, email, alias string) (ac
 }
 
 func (s AccountStore) FindByID(ctx context.Context, id string) (account.User, error) {
+	return findAccountByID(ctx, s.pool, id)
+}
+
+func findAccountByID(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (account.User, error) {
 	query := fmt.Sprintf(accountColumns, "''::text") + "WHERE u.id = $1"
-	user, _, err := scanAccount(s.pool.QueryRowContext(ctx, query, id))
+	user, _, err := scanAccount(db.QueryRowContext(ctx, query, id))
 	return user, err
+}
+
+func (s AccountStore) Leaderboard(ctx context.Context) ([]account.LeaderboardEntry, error) {
+	rows, err := s.pool.QueryContext(ctx, `
+		SELECT id, name, role, points, COALESCE(array_to_json(badges), '[]'::json), COALESCE(trust_score, 0)
+		FROM users WHERE points > 0 ORDER BY points DESC, id LIMIT 25
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	entries := make([]account.LeaderboardEntry, 0)
+	for rows.Next() {
+		var entry account.LeaderboardEntry
+		var badges []byte
+		var trustScore float64
+		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Role, &entry.Points, &badges, &trustScore); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(badges, &entry.Badges); err != nil {
+			return nil, err
+		}
+		entry.Rank = len(entries) + 1
+		entry.RoleLabel = account.RoleLabel(entry.Role)
+		entry.TrustScore = formatTrustScore(trustScore)
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
+}
+
+func (s AccountStore) Trust(ctx context.Context, id string) (account.TrustMetrics, error) {
+	var metrics account.TrustMetrics
+	err := s.pool.QueryRowContext(ctx, `
+		SELECT trust_score, reports_total, reports_confirmed FROM users WHERE id = $1
+	`, id).Scan(&metrics.Score, &metrics.ReportsTotal, &metrics.ReportsConfirmed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return account.TrustMetrics{}, account.ErrNotFound
+	}
+	return metrics, err
 }
 
 func scanAccount(row *sql.Row) (account.User, string, error) {
@@ -95,11 +140,7 @@ func scanAccount(row *sql.Row) (account.User, string, error) {
 		}
 	}
 
-	labels := map[string]string{"volunteer": "Volunteer", "ngo": "NGO Worker", "admin": "Admin", "corporate": "Corporate"}
-	user.RoleLabel = labels[user.Role]
-	if user.RoleLabel == "" {
-		user.RoleLabel = values.TitleCase(user.Role)
-	}
+	user.RoleLabel = account.RoleLabel(user.Role)
 	user.CompanyDetails = accountCompanyDetails(details)
 	user.TrustScore = formatTrustScore(trustScore)
 	user.Verification = volunteer.BuildVerificationSummary(volunteer.Profile{
