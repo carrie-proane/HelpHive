@@ -21,6 +21,12 @@ func registerTaskRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.Sess
 		handle  func(http.ResponseWriter, *http.Request, account.User)
 	}{
 		{"GET /api/tasks", listTasks(store)},
+		{"POST /api/tasks", createReportedTask(store)},
+		{"POST /tasks", createReportedTask(store)},
+		{"POST /api/tasks/{id}/confirm", confirmReportedTask(store)},
+		{"POST /tasks/{id}/confirm", confirmReportedTask(store)},
+		{"PATCH /api/tasks/{id}/resolve", resolveReportedTask(store)},
+		{"PATCH /tasks/{id}/resolve", resolveReportedTask(store)},
 		{"POST /api/tasks/{id}/volunteer", volunteerForTask(store)},
 		{"POST /api/tasks/{id}/complete", completeTask(store)},
 		{"POST /api/tasks/{id}/feedback", taskFeedback(store)},
