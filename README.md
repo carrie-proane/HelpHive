@@ -27,7 +27,7 @@ Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initializ
 
 ## Migration status
 
-The Go backend serves public files, health and readiness probes, sign-in, and current-user lookup. It initializes the database and can load demo fixtures. Signup, profile updates, intake, task dispatch, dashboard data, and reporting are still being migrated.
+The Go backend serves public files, health and readiness probes, and account workflows. It initializes the database and can load demo fixtures. Visitors can sign up as volunteers, NGO workers, or corporate partners. Signed-in users can edit their profiles and view the leaderboard. Administrators can look up user trust scores. Intake, task dispatch, dashboard data, and reporting are still being migrated.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 

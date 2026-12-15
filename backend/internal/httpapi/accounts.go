@@ -16,14 +16,26 @@ import (
 func registerAccountRoutes(mux *http.ServeMux, sessions *account.Sessions) {
 	if sessions == nil {
 		unavailable := func(w http.ResponseWriter, _ *http.Request) {
-			writeAccountError(w, http.StatusServiceUnavailable, "Sign-in is unavailable.")
+			writeAccountError(w, http.StatusServiceUnavailable, "The account service is unavailable.")
 		}
-		mux.HandleFunc("POST /api/login", unavailable)
-		mux.HandleFunc("GET /api/me", unavailable)
+		for _, pattern := range []string{
+			"POST /api/login", "GET /api/me", "POST /api/signup", "PUT /api/profile",
+			"GET /api/leaderboard", "GET /api/users/{id}/trust", "GET /users/{id}/trust",
+		} {
+			mux.HandleFunc(pattern, unavailable)
+		}
 		return
 	}
 	mux.HandleFunc("POST /api/login", login(sessions))
-	mux.HandleFunc("GET /api/me", currentUser(sessions))
+	mux.HandleFunc("GET /api/me", withAccount(sessions, func(w http.ResponseWriter, _ *http.Request, user account.User) {
+		writeAccountUser(w, user)
+	}))
+	mux.HandleFunc("POST /api/signup", signup(sessions))
+	mux.HandleFunc("PUT /api/profile", withAccount(sessions, updateProfile(sessions)))
+	mux.HandleFunc("GET /api/leaderboard", withAccount(sessions, leaderboard(sessions)))
+	trust := withAccount(sessions, userTrust(sessions))
+	mux.HandleFunc("GET /api/users/{id}/trust", trust)
+	mux.HandleFunc("GET /users/{id}/trust", trust)
 }
 
 func login(sessions *account.Sessions) http.HandlerFunc {
@@ -73,23 +85,28 @@ func readCredentials(w http.ResponseWriter, r *http.Request) (credentials, error
 	}
 
 	var input credentials
+	err := decodeAccountJSON(r, &input)
+	return input, err
+}
+
+func decodeAccountJSON(r *http.Request, input any) error {
 	decoder := json.NewDecoder(r.Body)
-	if err := decoder.Decode(&input); err != nil {
+	if err := decoder.Decode(input); err != nil {
 		if errors.Is(err, io.EOF) {
-			return input, nil
+			return nil
 		}
-		return credentials{}, err
+		return err
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		if err == nil {
 			err = errors.New("expected a single JSON body")
 		}
-		return credentials{}, err
+		return err
 	}
-	return input, nil
+	return nil
 }
 
-func currentUser(sessions *account.Sessions) http.HandlerFunc {
+func withAccount(sessions *account.Sessions, next func(http.ResponseWriter, *http.Request, account.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !strings.EqualFold(scheme, "Bearer") || token == "" {
@@ -106,11 +123,15 @@ func currentUser(sessions *account.Sessions) http.HandlerFunc {
 		case err != nil:
 			writeAccountError(w, http.StatusServiceUnavailable, "Account lookup is unavailable.")
 		default:
-			writeAccountResponse(w, http.StatusOK, struct {
-				User account.User `json:"user"`
-			}{User: user})
+			next(w, r.WithContext(ctx), user)
 		}
 	}
+}
+
+func writeAccountUser(w http.ResponseWriter, user account.User) {
+	writeAccountResponse(w, http.StatusOK, struct {
+		User account.User `json:"user"`
+	}{User: user})
 }
 
 func writeAccountError(w http.ResponseWriter, status int, message string) {
