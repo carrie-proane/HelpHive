@@ -14,6 +14,7 @@ func NewRouter(public *os.Root, pool *sql.DB, sessions *account.Sessions) http.H
 	mux.HandleFunc("GET /api/health", Health)
 	mux.HandleFunc("GET /api/ready", Ready(pool))
 	registerAccountRoutes(mux, sessions)
+	registerIntakeRoutes(mux, pool, sessions)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
