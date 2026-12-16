@@ -52,27 +52,16 @@ func (s TaskStore) List(ctx context.Context, viewer account.User) ([]task.TaskPa
 		return nil, err
 	}
 	roster := task.NewRoster(candidates)
-	rows, err := tx.QueryContext(ctx, workSelection+`
-		WHERE t.status IN ($1, $2) AND t.completed_at IS NULL
-		ORDER BY t.updated_at DESC, t.id
-	`, task.StatusOpen, task.StatusInProgress)
+	work, err := loadLiveWork(ctx, tx)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make([]task.TaskPayload, 0)
-	for rows.Next() {
-		work, err := scanWork(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, roster.Payload(work, viewer.ID))
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	result := make([]task.TaskPayload, 0, len(work))
+	for _, item := range work {
+		result = append(result, roster.Payload(item, viewer.ID))
 	}
 	if viewer.Role == "volunteer" {
 		slices.SortStableFunc(result, func(a, b task.TaskPayload) int {
@@ -85,6 +74,28 @@ func (s TaskStore) List(ctx context.Context, viewer account.User) ([]task.TaskPa
 		})
 	}
 	return result, nil
+}
+
+func loadLiveWork(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) ([]task.Work, error) {
+	rows, err := db.QueryContext(ctx, workSelection+`
+		WHERE t.status IN ($1, $2) AND t.completed_at IS NULL
+		ORDER BY t.updated_at DESC, t.id
+	`, task.StatusOpen, task.StatusInProgress)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var work []task.Work
+	for rows.Next() {
+		item, err := scanWork(rows)
+		if err != nil {
+			return nil, err
+		}
+		work = append(work, item)
+	}
+	return work, rows.Err()
 }
 
 func listTaskCandidates(ctx context.Context, tx *sql.Tx) ([]task.Candidate, error) {
