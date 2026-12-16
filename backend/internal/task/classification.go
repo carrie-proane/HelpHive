@@ -2,6 +2,8 @@ package task
 
 import (
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/carrie-proane/HelpHive/backend/internal/values"
@@ -19,6 +21,46 @@ var needKeywords = []struct {
 	{"food", []string{"food", "ration", "meal", "kitchen", "hunger", "groceries", "राशन", "अन्न", "भोजन"}},
 	{"shelter", []string{"shelter", "housing", "roof", "sleeping", "eviction", "आश्रय"}},
 	{"education", []string{"school", "education", "student", "supplies", "शाळा"}},
+}
+
+var alertEvidence = map[string][]string{
+	"water":      {"contaminated", "well", "purification", "diarrhea", "vomiting", "पाणी", "बोरवेल"},
+	"sanitation": {"garbage", "overflow", "drain", "waste", "कचरा", "गटार"},
+	"medical":    {"fever", "clinic", "medicine", "hospital", "दवा", "उलटी", "दस्त"},
+	"food":       {"ration", "meal", "hunger", "अन्न", "राशन"},
+	"volunteer":  {"volunteer", "helper", "support", "स्वयंसेवक"},
+	"shelter":    {"roof", "sleeping", "eviction", "आश्रय"},
+}
+
+var numericMention = regexp.MustCompile(`\b[0-9]{1,4}\b`)
+
+// EvidenceKeywords returns the first four category-specific signals in the report.
+func EvidenceKeywords(description, kind string) []string {
+	text := strings.ToLower(description)
+	evidence := make([]string, 0, 4)
+	for _, keyword := range alertEvidence[kind] {
+		if strings.Contains(text, keyword) {
+			evidence = append(evidence, keyword)
+			if len(evidence) == 4 {
+				break
+			}
+		}
+	}
+	return evidence
+}
+
+// PeopleMention preserves the legacy estimate based on the largest number in a report.
+func PeopleMention(description string) *int {
+	matches := numericMention.FindAllString(description, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	largest := 0
+	for _, match := range matches {
+		number, _ := strconv.Atoi(match)
+		largest = max(largest, number)
+	}
+	return &largest
 }
 
 func InferNeedType(description string) string {
