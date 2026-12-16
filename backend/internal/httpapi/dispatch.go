@@ -1,0 +1,192 @@
+package httpapi
+
+import (
+	"cmp"
+	"database/sql"
+	"errors"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/carrie-proane/HelpHive/backend/internal/account"
+	"github.com/carrie-proane/HelpHive/backend/internal/dispatch"
+	"github.com/carrie-proane/HelpHive/backend/internal/geo"
+	"github.com/carrie-proane/HelpHive/backend/internal/postgres"
+	"github.com/carrie-proane/HelpHive/backend/internal/task"
+)
+
+func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.Sessions) {
+	store := postgres.NewTaskStore(pool)
+	config, configErr := dispatch.LoadConfig()
+	for _, route := range []struct {
+		method string
+		path   string
+		handle func(http.ResponseWriter, *http.Request, account.User)
+	}{
+		{"POST", "/volunteers/{id}/location", dispatchLocation(store)},
+		{"GET", "/tasks/nearby", nearbyDispatchTasks(store, config, configErr)},
+		{"POST", "/tasks/{id}/accept", acceptDispatchTask(store)},
+		{"POST", "/tasks/{id}/decline", declineDispatchTask(store)},
+	} {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeAccountError(w, http.StatusServiceUnavailable, "Dispatch is unavailable.")
+		})
+		if pool != nil && sessions != nil {
+			handler = withAccount(sessions, func(w http.ResponseWriter, r *http.Request, user account.User) {
+				if user.Role != "volunteer" && user.Role != "admin" {
+					writeAccountError(w, http.StatusForbidden, "You do not have access to this route.")
+					return
+				}
+				route.handle(w, r, user)
+			})
+		}
+		mux.HandleFunc(route.method+" /api"+route.path, handler)
+		mux.HandleFunc(route.method+" "+route.path, handler)
+	}
+}
+
+func dispatchLocation(store postgres.TaskStore) func(http.ResponseWriter, *http.Request, account.User) {
+	return func(w http.ResponseWriter, r *http.Request, user account.User) {
+		var body map[string]any
+		if !readTaskInput(w, r, &body) {
+			return
+		}
+		var input dispatch.AvailabilityUpdate
+		if hasReportField(body, "location", "latitude", "lat", "gps_lat", "longitude", "lng", "gps_lng") {
+			coordinates, err := geo.ReadLatLngFromBody(body)
+			if err != nil {
+				writeAccountError(w, http.StatusBadRequest, "location.lat and location.lng must be valid coordinates.")
+				return
+			}
+			input.Coordinates = &coordinates
+		}
+		switch strings.ToLower(reportText(body, "status")) {
+		case "busy", "offline":
+			available := false
+			input.Available = &available
+		case "available":
+			available := true
+			input.Available = &available
+		default:
+			input.Available = availabilityFlag(body["isAvailable"])
+		}
+		location, err := store.UpdateDispatchLocation(r.Context(), r.PathValue("id"), user, input)
+		if err != nil {
+			writeDispatchError(w, err)
+			return
+		}
+		writeAccountResponse(w, http.StatusOK, struct {
+			Volunteer dispatch.VolunteerLocation `json:"volunteer"`
+			Rematch   *struct{}                  `json:"rematch"`
+		}{Volunteer: location})
+	}
+}
+
+func availabilityFlag(value any) *bool {
+	switch flag := value.(type) {
+	case bool:
+		return &flag
+	case string:
+		switch strings.ToLower(strings.TrimSpace(flag)) {
+		case "true", "1", "yes":
+			available := true
+			return &available
+		case "false", "0", "no":
+			available := false
+			return &available
+		}
+	}
+	return nil
+}
+
+func nearbyDispatchTasks(store postgres.TaskStore, config dispatch.Config, configErr error) func(http.ResponseWriter, *http.Request, account.User) {
+	return func(w http.ResponseWriter, r *http.Request, user account.User) {
+		if configErr != nil {
+			writeAccountError(w, http.StatusServiceUnavailable, "Nearby tasks are unavailable.")
+			return
+		}
+		query := r.URL.Query()
+		radius := config.DefaultRadiusMeters
+		if value := cmp.Or(query.Get("radiusMeters"), query.Get("radius_meters")); value != "" {
+			var err error
+			radius, err = strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil || radius <= 0 || math.IsInf(radius, 0) || math.IsNaN(radius) {
+				writeAccountError(w, http.StatusBadRequest, "Radius must be a finite positive number.")
+				return
+			}
+		}
+		if radius <= 0 {
+			writeAccountError(w, http.StatusServiceUnavailable, "Nearby tasks are unavailable.")
+			return
+		}
+		options := dispatch.NearbyOptions{
+			RadiusMeters: radius, SpeedKMPH: config.AverageSpeedKMPH,
+			SortByUrgency: strings.EqualFold(query.Get("sort"), "urgency"),
+		}
+		tasks, err := store.Nearby(r.Context(), user, strings.TrimSpace(query.Get("volunteerId")), options)
+		if err != nil {
+			writeDispatchError(w, err)
+			return
+		}
+		writeAccountResponse(w, http.StatusOK, struct {
+			Tasks []dispatch.NearbyTask `json:"tasks"`
+		}{Tasks: tasks})
+	}
+}
+
+func acceptDispatchTask(store postgres.TaskStore) func(http.ResponseWriter, *http.Request, account.User) {
+	return func(w http.ResponseWriter, r *http.Request, user account.User) {
+		var body map[string]any
+		if !readTaskInput(w, r, &body) {
+			return
+		}
+		payload, assignment, err := store.AcceptDispatchTask(r.Context(), r.PathValue("id"), reportText(body, "volunteerId", "volunteer_id"), user)
+		if err != nil {
+			writeDispatchError(w, err)
+			return
+		}
+		writeAccountResponse(w, http.StatusOK, struct {
+			Task       task.TaskPayload    `json:"task"`
+			Assignment dispatch.Assignment `json:"assignment"`
+		}{Task: payload, Assignment: assignment})
+	}
+}
+
+func declineDispatchTask(store postgres.TaskStore) func(http.ResponseWriter, *http.Request, account.User) {
+	return func(w http.ResponseWriter, r *http.Request, user account.User) {
+		var body map[string]any
+		if !readTaskInput(w, r, &body) {
+			return
+		}
+		id := r.PathValue("id")
+		volunteerID, err := store.DeclineDispatchTask(r.Context(), id, reportText(body, "volunteerId", "volunteer_id"), reportText(body, "notes"), user)
+		if err != nil {
+			writeDispatchError(w, err)
+			return
+		}
+		writeAccountResponse(w, http.StatusOK, struct {
+			Declined    bool      `json:"declined"`
+			TaskID      string    `json:"taskId"`
+			VolunteerID string    `json:"volunteerId"`
+			Rematch     *struct{} `json:"rematch"`
+		}{Declined: true, TaskID: id, VolunteerID: volunteerID})
+	}
+}
+
+func writeDispatchError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, dispatch.ErrVolunteerNotFound):
+		writeAccountError(w, http.StatusNotFound, "Volunteer not found.")
+	case errors.Is(err, dispatch.ErrVolunteerAccess):
+		writeAccountError(w, http.StatusForbidden, "You cannot update this volunteer location.")
+	case errors.Is(err, dispatch.ErrLocationRequired):
+		writeAccountError(w, http.StatusUnprocessableEntity, "A volunteer location is required.")
+	case errors.Is(err, dispatch.ErrTaskTaken):
+		writeAccountError(w, http.StatusConflict, "This task is already assigned.")
+	case errors.Is(err, dispatch.ErrAssignmentMissing):
+		writeAccountError(w, http.StatusNotFound, "Assignment not found.")
+	default:
+		writeTaskError(w, err)
+	}
+}
