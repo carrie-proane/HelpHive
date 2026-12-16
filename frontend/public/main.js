@@ -102,10 +102,6 @@ const demoLocationsByCity = {
   }
 };
 let currentLocation = { ...DEFAULT_DEMO_LOCATION };
-let dispatchMode = "auto_assign";
-let dispatchEventSource = null;
-let locationWatchId = null;
-let currentVolunteerLocation = null;
 const cityContent = {
   Pune: {
     cityName: "Pune",
@@ -1619,7 +1615,7 @@ function taskActionButtons(task, currentUser, options = {}) {
   const actions = [];
 
   if (canVolunteer && !isAssigned && isLive) {
-    if (dispatchMode === "volunteer_choice" && !task.manualAssignment) {
+    if (roleKey === "volunteer" && !task.manualAssignment) {
       actions.push(
         `<button class="cta-button" type="button" data-task-action="accept" data-task-id="${escapeHtml(task.id)}">Accept</button>`
       );
@@ -1633,6 +1629,12 @@ function taskActionButtons(task, currentUser, options = {}) {
   if (canComplete && isLive) {
     actions.push(
       `<button class="ghost-button" type="button" data-task-action="complete" data-task-id="${escapeHtml(task.id)}">Mark complete</button>`
+    );
+  }
+
+  if (roleKey === "volunteer" && isAssigned && isLive && mode === "all") {
+    actions.push(
+      `<button class="ghost-button" type="button" data-task-action="decline" data-task-id="${escapeHtml(task.id)}">Leave task</button>`
     );
   }
 
@@ -2253,7 +2255,7 @@ async function initIntelligencePage(currentUser) {
 
   async function refreshTasks() {
     try {
-      const useNearby = roleKey === "volunteer" && dispatchMode === "volunteer_choice";
+      const useNearby = roleKey === "volunteer";
       const [taskData, overview] = await Promise.all([
         loadTaskList(useNearby),
         summaryList ? apiFetch("/api/overview").catch(() => null) : null
@@ -2311,17 +2313,27 @@ async function initIntelligencePage(currentUser) {
   }
 
   async function loadTaskList(useNearby) {
-    if (useNearby) {
-      try {
-        return await apiFetch("/api/tasks/nearby");
-      } catch (error) {
-        if (error.status !== 404) {
-          throw error;
-        }
-      }
+    if (!useNearby) {
+      const data = await apiFetch("/api/tasks");
+      return { tasks: (data.tasks || []).map((task) => ({ ...task, manualAssignment: true })) };
     }
-    const data = await apiFetch("/api/tasks");
-    return { tasks: (data.tasks || []).map((task) => ({ ...task, manualAssignment: true })) };
+
+    const [nearby, all] = await Promise.all([
+      apiFetch("/api/tasks/nearby").catch((error) => {
+        if (error.status === 404 || error.status === 422) {
+          return null;
+        }
+        throw error;
+      }),
+      apiFetch("/api/tasks")
+    ]);
+    const tasks = (all.tasks || []).map((task) => ({ ...task, manualAssignment: true }));
+    if (!nearby) {
+      return { tasks };
+    }
+    const assigned = tasks.filter((task) => task.assignedUsers?.some((user) => user.id === currentUser.id));
+    const assignedIDs = new Set(assigned.map((task) => task.id));
+    return { tasks: [...assigned, ...(nearby.tasks || []).filter((task) => !assignedIDs.has(task.id))] };
   }
 
   document.addEventListener("click", async (event) => {
@@ -2342,6 +2354,9 @@ async function initIntelligencePage(currentUser) {
 
     const taskId = action.dataset.taskId;
     const actionType = action.dataset.taskAction;
+    if (actionType === "accept") {
+      return;
+    }
 
     try {
       if (actionType === "volunteer") {
@@ -2349,6 +2364,11 @@ async function initIntelligencePage(currentUser) {
           method: "POST"
         });
         showGlobalBanner("You’ve been added to the task.", "success");
+      }
+
+      if (actionType === "decline") {
+        await apiFetch(`/api/tasks/${taskId}/decline`, { method: "POST" });
+        showGlobalBanner("You’ve left the task.", "success");
       }
 
       if (actionType === "complete") {
@@ -4491,89 +4511,38 @@ async function bootstrap() {
 // ------------------------------------------------------------------
 
 function initDispatchSystem(currentUser) {
-  // 1. Dispatch Toggle Logic
-  const toggles = document.querySelectorAll('input[type="checkbox"][id^="dispatchModeToggle"]');
-  toggles.forEach(toggle => {
-    toggle.checked = dispatchMode === "auto_assign";
-    toggle.addEventListener("change", (e) => {
-      dispatchMode = e.target.checked ? "auto_assign" : "volunteer_choice";
-      toggles.forEach(t => { if (t !== e.target) t.checked = e.target.checked; });
-      
-      const hints = document.querySelectorAll('.dispatch-toggle-hint');
-      hints.forEach(hint => {
-        hint.textContent = dispatchMode === "auto_assign" 
-          ? "You will be automatically assigned nearby urgent tasks via push alerts."
-          : "You can browse and select tasks manually from the queue.";
-      });
-
-      if (currentVolunteerLocation) {
-        apiFetch(`/api/volunteers/${currentUser.id}/location`, {
-          method: "POST",
-          body: {
-            lat: currentVolunteerLocation.lat,
-            lng: currentVolunteerLocation.lng,
-            status: "available",
-            autoDispatch: dispatchMode === "auto_assign"
-          }
-        }).catch(console.error);
-      }
-      
-      // Refresh task lists manually if we are on pages that use them
-      const refreshBtn = document.querySelector('[data-nav="my_tasks"].is-active') || document.querySelector('[data-nav="intelligence"].is-active');
-      if (refreshBtn) {
-        // Find if initIntelligencePage is active, it has its own refresh. We can reload or trigger a custom event.
-        // Quickest way to refresh is to just reload page or let polling catch up.
-        // But since we want instant feedback, let's dispatch a custom event.
-        document.dispatchEvent(new Event("refreshTasks"));
-      }
-    });
+  document.querySelectorAll('input[type="checkbox"][id^="dispatchModeToggle"]').forEach((toggle) => {
+    toggle.checked = false;
+    toggle.disabled = true;
+  });
+  document.querySelectorAll(".dispatch-toggle-hint").forEach((hint) => {
+    hint.textContent = "Choose an open task from the nearby list. Automatic assignment is unavailable.";
   });
 
-  // 2. Geolocation Tracking
-  if ("geolocation" in navigator) {
-    let lastPingTime = 0;
-    locationWatchId = navigator.geolocation.watchPosition(
-      (position) => {
-        currentVolunteerLocation = { lat: position.coords.latitude, lng: position.coords.longitude };
-        
-        // Throttle to max 1 ping every 10 seconds to avoid lag
-        const now = Date.now();
-        if (now - lastPingTime < 10000) return;
-        lastPingTime = now;
-
-        apiFetch(`/api/volunteers/${currentUser.id}/location`, {
-          method: "POST",
-          body: {
-            lat: currentVolunteerLocation.lat,
-            lng: currentVolunteerLocation.lng,
-            status: "available",
-            autoDispatch: dispatchMode === "auto_assign"
-          }
-        }).catch(console.warn);
-      },
-      (error) => {
-        console.warn("Geolocation tracking error:", error);
-      },
-      { enableHighAccuracy: false, maximumAge: 30000, timeout: 10000 }
-    );
+  if (!navigator.geolocation) {
+    return;
   }
-
-  // 3. SSE Connection for Dispatch Notifications
-  if (window.EventSource) {
-    const token = getToken();
-    dispatchEventSource = new EventSource(`/api/volunteers/${currentUser.id}/notifications?token=${token}`);
-    
-    dispatchEventSource.addEventListener("dispatch", (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.type === "task_assigned" && data.task) {
-          openAutoAssignModal(data.task, data.mode);
-        }
-      } catch (err) {
-        console.error("Error parsing dispatch event", err);
+  let lastPingTime = 0;
+  navigator.geolocation.watchPosition(
+    async ({ coords }) => {
+      const now = Date.now();
+      if (now - lastPingTime < 10000) {
+        return;
       }
-    });
-  }
+      lastPingTime = now;
+      try {
+        await apiFetch(`/api/volunteers/${currentUser.id}/location`, {
+          method: "POST",
+          body: { lat: coords.latitude, lng: coords.longitude }
+        });
+        document.dispatchEvent(new Event("refreshTasks"));
+      } catch (error) {
+        console.warn("Could not save volunteer location.", error);
+      }
+    },
+    (error) => console.warn("Geolocation tracking error:", error),
+    { enableHighAccuracy: false, maximumAge: 30000, timeout: 10000 }
+  );
 }
 
 let currentAutoAssignTaskId = null;
@@ -4639,7 +4608,7 @@ window.handleAutoAssignDecline = async function() {
   closeAutoAssignModal();
   try {
     await apiFetch(`/api/tasks/${taskId}/decline`, { method: "POST", body: { notes: "Declined via Auto-Assign UI" } });
-    showGlobalBanner("Task declined. We will rematch it.", "info");
+    showGlobalBanner("Task declined.", "info");
   } catch (err) {
     showGlobalBanner(err.message || "Failed to decline task.", "error");
   }
