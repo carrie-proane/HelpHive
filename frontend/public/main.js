@@ -4511,43 +4511,175 @@ async function bootstrap() {
 // ------------------------------------------------------------------
 
 function initDispatchSystem(currentUser) {
-  document.querySelectorAll('input[type="checkbox"][id^="dispatchModeToggle"]').forEach((toggle) => {
-    toggle.checked = false;
-    toggle.disabled = true;
-  });
-  document.querySelectorAll(".dispatch-toggle-hint").forEach((hint) => {
-    hint.textContent = "Choose an open task from the nearby list. Automatic assignment is unavailable.";
-  });
+  const modal = document.getElementById("autoAssignModal");
+  const toggles = [...document.querySelectorAll('input[type="checkbox"][id^="dispatchModeToggle"]')];
+  const hints = document.querySelectorAll(".dispatch-toggle-hint");
+  const path = `/api/volunteers/${encodeURIComponent(currentUser.id)}`;
+  const connection = new AbortController();
+  let mode = "";
+  let latestPosition;
+  let savingMode = false;
+  let lastUpdate = 0;
+  let watchId;
+  let seenOffer = "";
 
-  if (!navigator.geolocation) {
+  function renderMode(next) {
+    mode = next;
+    const automatic = mode === "auto_assign";
+    for (const toggle of toggles) {
+      toggle.checked = automatic;
+      toggle.disabled = !mode || savingMode;
+    }
+    for (const hint of hints) {
+      hint.textContent = automatic
+        ? "Receive nearby task offers when you’re available."
+        : "Choose an open task from the nearby list.";
+    }
+  }
+
+  async function updateLocation(preference) {
+    lastUpdate = Date.now();
+    const body = { ...latestPosition };
+    if (preference) {
+      body.dispatchMode = preference;
+    }
+    const result = await apiFetch(`${path}/location`, { method: "POST", body });
+    if (preference || !savingMode) {
+      renderMode(result.volunteer.dispatchMode);
+    }
+    document.dispatchEvent(new Event("refreshTasks"));
+  }
+
+  renderMode("");
+  for (const toggle of toggles) {
+    toggle.addEventListener("change", async () => {
+      const preference = toggle.checked ? "auto_assign" : "volunteer_choice";
+      savingMode = true;
+      renderMode(mode);
+      try {
+        await updateLocation(preference);
+      } catch (error) {
+        showGlobalBanner(error.message || "Could not change dispatch mode.", "error");
+      } finally {
+        savingMode = false;
+        renderMode(mode);
+      }
+    });
+  }
+
+  const sendLocation = () => {
+    if (!savingMode && Date.now() - lastUpdate >= 10000) {
+      updateLocation().catch((error) => console.warn("Could not update dispatch location.", error));
+    }
+  };
+  if (navigator.geolocation) {
+    watchId = navigator.geolocation.watchPosition(
+      ({ coords }) => {
+        latestPosition = { lat: coords.latitude, lng: coords.longitude };
+        sendLocation();
+      },
+      (error) => console.warn("Geolocation tracking error:", error),
+      { enableHighAccuracy: false, maximumAge: 30000, timeout: 10000 }
+    );
+  }
+
+  const heartbeat = modal ? window.setInterval(() => {
+    if (mode === "auto_assign") {
+      sendLocation();
+    }
+  }, 15000) : null;
+  window.addEventListener("pagehide", () => {
+    connection.abort();
+    if (heartbeat !== null) {
+      window.clearInterval(heartbeat);
+    }
+    if (watchId !== undefined) {
+      navigator.geolocation.clearWatch(watchId);
+    }
+  }, { once: true });
+
+  if (!modal) {
     return;
   }
-  let lastPingTime = 0;
-  navigator.geolocation.watchPosition(
-    async ({ coords }) => {
-      const now = Date.now();
-      if (now - lastPingTime < 10000) {
+  watchDispatchOffers(`${path}/notifications`, connection.signal, (event, data) => {
+    if (event === "ready") {
+      if (!savingMode) {
+        renderMode(data.dispatchMode);
+      }
+      if (seenOffer && seenOffer !== data.offerId) {
+        seenOffer = "";
+        closeAutoAssignModal();
+        document.dispatchEvent(new Event("refreshTasks"));
+      }
+    }
+    if (data.type === "task_assigned" && data.id !== seenOffer) {
+      seenOffer = data.id;
+      openAutoAssignModal(data.task);
+      document.dispatchEvent(new Event("refreshTasks"));
+    } else if (data.type === "task_offer_cleared") {
+      seenOffer = "";
+      closeAutoAssignModal();
+      document.dispatchEvent(new Event("refreshTasks"));
+    }
+  });
+}
+
+async function watchDispatchOffers(path, signal, onEvent) {
+  while (!signal.aborted) {
+    const token = getToken();
+    if (!token) {
+      return;
+    }
+    try {
+      const response = await fetch(`${API_URL}${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+        signal,
+      });
+      if ([401, 403, 404].includes(response.status)) {
         return;
       }
-      lastPingTime = now;
-      try {
-        await apiFetch(`/api/volunteers/${currentUser.id}/location`, {
-          method: "POST",
-          body: { lat: coords.latitude, lng: coords.longitude }
-        });
-        document.dispatchEvent(new Event("refreshTasks"));
-      } catch (error) {
-        console.warn("Could not save volunteer location.", error);
+      if (!response.ok || !response.body) {
+        throw new Error("Dispatch notifications are unavailable.");
       }
-    },
-    (error) => console.warn("Geolocation tracking error:", error),
-    { enableHighAccuracy: false, maximumAge: 30000, timeout: 10000 }
-  );
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      try {
+        let pending = "";
+        while (!signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          pending += value;
+          let boundary;
+          while ((boundary = pending.indexOf("\n\n")) >= 0) {
+            const lines = pending.slice(0, boundary).split("\n");
+            pending = pending.slice(boundary + 2);
+            const name = lines.find((line) => line.startsWith("event: "));
+            const data = lines.find((line) => line.startsWith("data: "));
+            if (name && data) {
+              onEvent(name.slice(7), JSON.parse(data.slice(6)));
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn("Dispatch notification connection interrupted.", error);
+      }
+    }
+    if (!signal.aborted) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    }
+  }
 }
 
 let currentAutoAssignTaskId = null;
+let respondingToOffer = false;
 
-function openAutoAssignModal(task, mode) {
+function openAutoAssignModal(task) {
   const modal = document.getElementById("autoAssignModal");
   const content = document.getElementById("autoAssignContent");
   if (!modal || !content) return;
@@ -4589,30 +4721,26 @@ function closeAutoAssignModal() {
   currentAutoAssignTaskId = null;
 }
 
-window.handleAutoAssignAccept = async function() {
-  if (!currentAutoAssignTaskId) return;
+async function respondToOffer(action) {
+  if (!currentAutoAssignTaskId || respondingToOffer) return;
   const taskId = currentAutoAssignTaskId;
-  closeAutoAssignModal();
+  respondingToOffer = true;
   try {
-    await apiFetch(`/api/tasks/${taskId}/accept`, { method: "POST" });
-    showGlobalBanner("Task accepted and assigned to you.", "success");
+    await apiFetch(`/api/tasks/${taskId}/${action}`, { method: "POST" });
+    if (currentAutoAssignTaskId === taskId) {
+      closeAutoAssignModal();
+    }
+    showGlobalBanner(action === "accept" ? "Task accepted and assigned to you." : "Task declined.", "success");
     document.dispatchEvent(new Event("refreshTasks"));
   } catch (err) {
-    showGlobalBanner(err.message || "Failed to accept task.", "error");
+    showGlobalBanner(err.message || "Could not respond to this task offer.", "error");
+  } finally {
+    respondingToOffer = false;
   }
-};
+}
 
-window.handleAutoAssignDecline = async function() {
-  if (!currentAutoAssignTaskId) return;
-  const taskId = currentAutoAssignTaskId;
-  closeAutoAssignModal();
-  try {
-    await apiFetch(`/api/tasks/${taskId}/decline`, { method: "POST", body: { notes: "Declined via Auto-Assign UI" } });
-    showGlobalBanner("Task declined.", "info");
-  } catch (err) {
-    showGlobalBanner(err.message || "Failed to decline task.", "error");
-  }
-};
+window.handleAutoAssignAccept = () => respondToOffer("accept");
+window.handleAutoAssignDecline = () => respondToOffer("decline");
 
 // Also listen for accept button clicks from task list (in volunteer_choice mode)
 document.addEventListener("click", async (event) => {
