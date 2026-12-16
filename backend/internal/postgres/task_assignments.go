@@ -34,36 +34,7 @@ func (s TaskStore) Volunteer(ctx context.Context, id string, actor account.User)
 	if err != nil {
 		return task.TaskPayload{}, err
 	}
-	assignment := latestTaskAssignment(work, profileID)
-	if assignment.Status != task.AssignmentActive {
-		var score float64
-		for _, candidate := range candidates {
-			if candidate.ProfileID == profileID {
-				score = task.ComputeMatch(work, candidate, nil).Score
-				break
-			}
-		}
-		if assignment.ID == "" {
-			_, err = tx.ExecContext(ctx, `
-				INSERT INTO assignments (id, task_id, volunteer_id, assigned_at, status, match_score)
-				VALUES ($1, $2, $3, now(), 'active', $4)
-			`, values.CreateID("assignment"), id, profileID, score)
-		} else {
-			_, err = tx.ExecContext(ctx, `
-				UPDATE assignments SET status = 'active', assigned_at = now(), match_score = $2 WHERE id = $1
-			`, assignment.ID, score)
-		}
-		if err != nil {
-			return task.TaskPayload{}, err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE tasks SET is_assigned = true, updated_at = now()
-		WHERE id = $1 AND ($2 OR NOT is_assigned)
-	`, id, assignment.Status != task.AssignmentActive); err != nil {
-		return task.TaskPayload{}, err
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE volunteers SET is_available = false WHERE id = $1 AND is_available", profileID); err != nil {
+	if _, err := activateTaskAssignment(ctx, tx, work, profileID, candidates); err != nil {
 		return task.TaskPayload{}, err
 	}
 	work, err = loadWork(ctx, tx, id)
@@ -74,6 +45,48 @@ func (s TaskStore) Volunteer(ctx context.Context, id string, actor account.User)
 		return task.TaskPayload{}, err
 	}
 	return task.NewRoster(candidates).Payload(work, actor.ID), nil
+}
+
+// The caller holds the task and volunteer row locks.
+func activateTaskAssignment(ctx context.Context, tx *sql.Tx, work task.Work, profileID string, candidates []task.Candidate) (task.Assignment, error) {
+	assignment := latestTaskAssignment(work, profileID)
+	changed := assignment.Status != task.AssignmentActive
+	if changed {
+		var score float64
+		for _, candidate := range candidates {
+			if candidate.ProfileID == profileID {
+				score = task.ComputeMatch(work, candidate, nil).Score
+				break
+			}
+		}
+		var err error
+		if assignment.ID == "" {
+			assignment.ID = values.CreateID("assignment")
+			_, err = tx.ExecContext(ctx, `
+				INSERT INTO assignments (id, task_id, volunteer_id, assigned_at, status, match_score)
+				VALUES ($1, $2, $3, now(), 'active', $4)
+			`, assignment.ID, work.ID, profileID, score)
+		} else {
+			_, err = tx.ExecContext(ctx, `
+				UPDATE assignments SET status = 'active', assigned_at = now(), match_score = $2 WHERE id = $1
+			`, assignment.ID, score)
+		}
+		if err != nil {
+			return task.Assignment{}, err
+		}
+	}
+	assignment.VolunteerID, assignment.Status = profileID, task.AssignmentActive
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE tasks SET is_assigned = true, updated_at = now(),
+		    status = CASE WHEN status = $3 THEN $4 ELSE status END
+		WHERE id = $1 AND ($2 OR NOT is_assigned OR status = $3)
+	`, work.ID, changed, task.StatusAutoAccepted, task.StatusOpen); err != nil {
+		return task.Assignment{}, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE volunteers SET is_available = false WHERE id = $1 AND is_available", profileID); err != nil {
+		return task.Assignment{}, err
+	}
+	return assignment, nil
 }
 
 func lockWork(ctx context.Context, tx *sql.Tx, id string) (task.Work, error) {
