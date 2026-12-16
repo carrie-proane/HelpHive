@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -59,6 +60,9 @@ func run() error {
 func serve(server *http.Server, pool *sql.DB, seedDemo bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	server.BaseContext = func(net.Listener) context.Context {
+		return httpapi.WithDispatchShutdown(context.Background(), ctx.Done())
+	}
 
 	if pool != nil {
 		setupDone := make(chan struct{})
