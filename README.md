@@ -33,7 +33,9 @@ NGO workers and administrators can submit manual reports and vet high-impact tas
 
 Signed-in users can submit GPS-backed reports and confirm them through the task API. Nearby reports of the same category can corroborate an existing task. NGO workers and administrators can make a verification decision, which updates each reporter's trust score. The API also accepts manually pinned tasks.
 
-Survey OCR, audio and WhatsApp intake, live dispatch, other dashboard data, and CSR reporting are still being migrated.
+Volunteers can update their location, find nearby open tasks, and accept or leave assignments. Nearby results use straight-line distances and estimated travel times. Accepting or declining a task records the outcome in PostgreSQL.
+
+Automatic assignment, dispatch notifications, route-engine and Redis integration, survey OCR, audio and WhatsApp intake, other dashboard data, and CSR reporting are still being migrated.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
