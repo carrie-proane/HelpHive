@@ -67,9 +67,12 @@ func activateTaskAssignment(ctx context.Context, tx *sql.Tx, work task.Work, pro
 				VALUES ($1, $2, $3, now(), 'active', $4)
 			`, assignment.ID, work.ID, profileID, score)
 		} else {
+			reserved := work.Status == task.StatusAutoAccepted && assignment.Status == task.AssignmentPending
 			_, err = tx.ExecContext(ctx, `
-				UPDATE assignments SET status = 'active', assigned_at = now(), match_score = $2 WHERE id = $1
-			`, assignment.ID, score)
+				UPDATE assignments SET status = 'active', assigned_at = now(),
+				    match_score = CASE WHEN $3 THEN match_score ELSE $2 END
+				WHERE id = $1
+			`, assignment.ID, score, reserved)
 		}
 		if err != nil {
 			return task.Assignment{}, err
