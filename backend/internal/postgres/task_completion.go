@@ -165,18 +165,7 @@ func finishWork(ctx context.Context, tx *sql.Tx, work task.Work) error {
 	`, work.ID); err != nil {
 		return err
 	}
-	if len(releasing) == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `
-		UPDATE volunteers v SET is_available = NOT EXISTS (
-			SELECT 1 FROM assignments a JOIN tasks t ON t.id = a.task_id
-			WHERE a.volunteer_id = v.id AND a.status IN ('active', 'pending')
-			  AND t.status IN ($2, $3) AND t.completed_at IS NULL
-		)
-		WHERE v.id = ANY($1::text[])
-	`, releasing, task.StatusOpen, task.StatusInProgress)
-	return err
+	return setVolunteerAvailability(ctx, tx, releasing, true)
 }
 
 func feedbackForTask(ctx context.Context, tx *sql.Tx, id, profileID string) (task.Feedback, error) {
