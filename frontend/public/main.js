@@ -1371,12 +1371,17 @@ function renderAlertSheet(alert) {
   `;
 }
 
+function hasMapCoordinates(latitude, longitude) {
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180;
+}
+
 function focusMapPoint(map, latitude, longitude, preferredZoom = 13) {
   if (!map || !isMobileMapViewport()) {
     return;
   }
 
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+  if (!hasMapCoordinates(latitude, longitude)) {
     return;
   }
 
@@ -1969,21 +1974,22 @@ async function setupMap(mapElementId, filterPrefix = "") {
     markerLayer.clearLayers();
     heatLayer.clearLayers();
 
-    const visibleIssues = filteredIssues();
+    const visibleIssues = filteredIssues().filter((issue) => hasMapCoordinates(issue.lat, issue.lng));
     const prioritizedIssues = isMobile
       ? [...visibleIssues]
         .sort((left, right) => (right.heatWeight || 0) - (left.heatWeight || 0))
         .slice(0, MOBILE_MAP_MARKER_LIMIT)
       : visibleIssues;
+    const mapAlerts = alerts.filter((alert) => hasMapCoordinates(alert.latitude, alert.longitude));
     const visibleAlerts = isMobile
-      ? [...alerts]
+      ? mapAlerts
         .sort((left, right) => (right.weightedCount || 0) - (left.weightedCount || 0))
         .slice(0, MOBILE_MAP_ALERT_LIMIT)
-      : alerts;
+      : mapAlerts;
 
     prioritizedIssues.forEach((issue) => {
       const ageHours = formatAgeHours(issue.updated_at);
-      const decay = issue.heatWeight || Math.exp(-0.12 * ageHours);
+      const decay = issue.heatWeight ?? Math.exp(-0.12 * ageHours);
       const color = severityColors[issue.severity] || severityColors.stable;
       const radiusMultiplier = isMobile ? 0.82 : 1;
       const severityRadius =
@@ -3221,8 +3227,8 @@ async function initAdminPage() {
           .map(
             (metric, index) => `
               <article class="dashboard-shell ${index % 4 === 0 ? "coral" : index % 4 === 1 ? "blue" : index % 4 === 2 ? "teal" : "lavender"}">
-                <span class="panel-kicker">${metric.label}</span>
-                <h3>${metric.value}</h3>
+                <span class="panel-kicker">${escapeHtml(metric.label)}</span>
+                <h3>${escapeHtml(metric.value)}</h3>
                 <p class="muted">System-wide operational signal for the current shift.</p>
               </article>
             `
@@ -3238,11 +3244,11 @@ async function initAdminPage() {
             .map(
               (alert) => `
                   <article class="dashboard-shell coral">
-                    <span class="severity-badge ${alert.severity}">${capitalize(alert.severity)}</span>
-                    <h3>${alert.title}</h3>
-                    <p class="muted">${alert.explanation}</p>
+                    <span class="severity-badge ${escapeHtml(alert.severity)}">${escapeHtml(capitalize(alert.severity))}</span>
+                    <h3>${escapeHtml(alert.title)}</h3>
+                    <p class="muted">${escapeHtml(alert.explanation)}</p>
                     ${alert.evidence?.length
-                  ? `<p class="helper-copy">${alert.evidence.join(" · ")}</p>`
+                  ? `<p class="helper-copy">${escapeHtml(alert.evidence.join(" · "))}</p>`
                   : ""
                 }
                   </article>
