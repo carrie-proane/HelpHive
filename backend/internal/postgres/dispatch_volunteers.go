@@ -12,7 +12,7 @@ import (
 	"github.com/carrie-proane/HelpHive/backend/internal/task"
 )
 
-func (s TaskStore) UpdateDispatchLocation(ctx context.Context, key string, actor account.User, input dispatch.AvailabilityUpdate) (dispatch.VolunteerLocation, error) {
+func (s TaskStore) UpdateDispatchLocation(ctx context.Context, key string, actor account.User, input dispatch.AvailabilityUpdate, mode string) (dispatch.VolunteerLocation, error) {
 	tx, err := s.pool.BeginTx(ctx, nil)
 	if err != nil {
 		return dispatch.VolunteerLocation{}, err
@@ -44,11 +44,16 @@ func (s TaskStore) UpdateDispatchLocation(ctx context.Context, key string, actor
 			return dispatch.VolunteerLocation{}, err
 		}
 	}
+	if mode != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE volunteers SET dispatch_mode = $2 WHERE id = $1 AND dispatch_mode <> $2", profileID, mode); err != nil {
+			return dispatch.VolunteerLocation{}, err
+		}
+	}
 
-	var raw string
+	var raw, storedMode string
 	var available bool
-	err = tx.QueryRowContext(ctx, "SELECT COALESCE(location::text, ''), is_available FROM volunteers WHERE id = $1", profileID).
-		Scan(&raw, &available)
+	err = tx.QueryRowContext(ctx, "SELECT COALESCE(location::text, ''), is_available, dispatch_mode FROM volunteers WHERE id = $1", profileID).
+		Scan(&raw, &available, &storedMode)
 	if err != nil {
 		return dispatch.VolunteerLocation{}, err
 	}
@@ -65,7 +70,7 @@ func (s TaskStore) UpdateDispatchLocation(ctx context.Context, key string, actor
 	}
 	return dispatch.VolunteerLocation{
 		ID: profileID, UserID: userID, Status: status,
-		DispatchMode: "volunteer_choice", Location: coords,
+		DispatchMode: storedMode, Location: coords,
 	}, nil
 }
 

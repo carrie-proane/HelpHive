@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -24,7 +25,7 @@ func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.
 		path   string
 		handle func(http.ResponseWriter, *http.Request, account.User)
 	}{
-		{"POST", "/volunteers/{id}/location", dispatchLocation(store)},
+		{"POST", "/volunteers/{id}/location", dispatchLocation(store, config, configErr)},
 		{"GET", "/tasks/nearby", nearbyDispatchTasks(store, config, configErr)},
 		{"POST", "/tasks/{id}/accept", acceptDispatchTask(store)},
 		{"POST", "/tasks/{id}/decline", declineDispatchTask(store)},
@@ -44,9 +45,12 @@ func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.
 		mux.HandleFunc(route.method+" /api"+route.path, handler)
 		mux.HandleFunc(route.method+" "+route.path, handler)
 	}
+	notifications := dispatchNotifications(store, sessions)
+	mux.HandleFunc("GET /api/volunteers/{id}/notifications", notifications)
+	mux.HandleFunc("GET /volunteers/{id}/notifications", notifications)
 }
 
-func dispatchLocation(store postgres.TaskStore) func(http.ResponseWriter, *http.Request, account.User) {
+func dispatchLocation(store postgres.TaskStore, config dispatch.Config, configErr error) func(http.ResponseWriter, *http.Request, account.User) {
 	return func(w http.ResponseWriter, r *http.Request, user account.User) {
 		var body map[string]any
 		if !readTaskInput(w, r, &body) {
@@ -71,16 +75,85 @@ func dispatchLocation(store postgres.TaskStore) func(http.ResponseWriter, *http.
 		default:
 			input.Available = availabilityFlag(body["isAvailable"])
 		}
-		location, err := store.UpdateDispatchLocation(r.Context(), r.PathValue("id"), user, input)
+		mode, valid := dispatchRequestedMode(body)
+		if !valid {
+			writeAccountError(w, http.StatusBadRequest, "Dispatch mode must be auto_assign or volunteer_choice.")
+			return
+		}
+		radius, err := dispatchRadius(config.DefaultRadiusMeters, reportText(body, "radiusMeters", "radius_meters"))
+		if err != nil {
+			writeAccountError(w, http.StatusBadRequest, "Radius must be a finite positive number.")
+			return
+		}
+		location, err := store.UpdateDispatchLocation(r.Context(), r.PathValue("id"), user, input, mode)
 		if err != nil {
 			writeDispatchError(w, err)
 			return
 		}
+		var rematch []dispatchRematch
+		if configErr == nil && radius > 0 && location.DispatchMode == dispatch.ModeAutoAssign && location.Status == "available" {
+			rematch = []dispatchRematch{}
+			offer, err := store.OfferAutomaticTask(r.Context(), location.ID, dispatch.NearbyOptions{
+				RadiusMeters: radius, SpeedKMPH: config.AverageSpeedKMPH,
+			})
+			if err != nil {
+				slog.Warn("Automatic dispatch offer failed", "error", err)
+			} else if offer != nil {
+				location.Status = "busy"
+				rematch = append(rematch, dispatchRematch{
+					TaskID: offer.Task.ID,
+					Result: dispatchRematchResult{Assigned: true, TaskID: offer.Task.ID,
+						VolunteerID: location.ID, AssignmentID: offer.ID, Score: offer.Score},
+				})
+			}
+		}
 		writeAccountResponse(w, http.StatusOK, struct {
 			Volunteer dispatch.VolunteerLocation `json:"volunteer"`
-			Rematch   *struct{}                  `json:"rematch"`
-		}{Volunteer: location})
+			Rematch   []dispatchRematch          `json:"rematch"`
+		}{Volunteer: location, Rematch: rematch})
 	}
+}
+
+type dispatchRematch struct {
+	TaskID string                `json:"taskId"`
+	Result dispatchRematchResult `json:"result"`
+}
+
+type dispatchRematchResult struct {
+	Assigned     bool    `json:"assigned"`
+	TaskID       string  `json:"taskId"`
+	VolunteerID  string  `json:"volunteerId"`
+	AssignmentID string  `json:"assignmentId"`
+	Score        float64 `json:"score"`
+}
+
+func dispatchRequestedMode(body map[string]any) (string, bool) {
+	if raw := reportText(body, "dispatchMode", "assignmentMode", "mode"); raw != "" {
+		return dispatch.ParseMode(raw)
+	}
+	raw, exists := body["autoDispatch"]
+	if !exists {
+		return "", true
+	}
+	automatic := availabilityFlag(raw)
+	if automatic == nil {
+		return "", false
+	}
+	if *automatic {
+		return dispatch.ModeAutoAssign, true
+	}
+	return dispatch.ModeVolunteerChoice, true
+}
+
+func dispatchRadius(fallback float64, value string) (float64, error) {
+	if value == "" {
+		return fallback, nil
+	}
+	radius, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || radius <= 0 || math.IsInf(radius, 0) || math.IsNaN(radius) {
+		return 0, errors.New("radius must be a finite positive number")
+	}
+	return radius, nil
 }
 
 func availabilityFlag(value any) *bool {
@@ -107,14 +180,10 @@ func nearbyDispatchTasks(store postgres.TaskStore, config dispatch.Config, confi
 			return
 		}
 		query := r.URL.Query()
-		radius := config.DefaultRadiusMeters
-		if value := cmp.Or(query.Get("radiusMeters"), query.Get("radius_meters")); value != "" {
-			var err error
-			radius, err = strconv.ParseFloat(strings.TrimSpace(value), 64)
-			if err != nil || radius <= 0 || math.IsInf(radius, 0) || math.IsNaN(radius) {
-				writeAccountError(w, http.StatusBadRequest, "Radius must be a finite positive number.")
-				return
-			}
+		radius, err := dispatchRadius(config.DefaultRadiusMeters, cmp.Or(query.Get("radiusMeters"), query.Get("radius_meters")))
+		if err != nil {
+			writeAccountError(w, http.StatusBadRequest, "Radius must be a finite positive number.")
+			return
 		}
 		if radius <= 0 {
 			writeAccountError(w, http.StatusServiceUnavailable, "Nearby tasks are unavailable.")
