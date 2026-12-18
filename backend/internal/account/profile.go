@@ -88,6 +88,14 @@ func (list *ProfileList) UnmarshalJSON(raw []byte) error {
 }
 
 func (s *Sessions) SignUp(ctx context.Context, input SignupInput) (Session, error) {
+	user, err := s.registerAccount(ctx, input)
+	if err != nil {
+		return Session{}, err
+	}
+	return s.newSession(user)
+}
+
+func (s *Sessions) registerAccount(ctx context.Context, input SignupInput) (User, error) {
 	switch values.NormalizeToken(input.Role) {
 	case "volunteer":
 		input.Role = "volunteer"
@@ -96,15 +104,15 @@ func (s *Sessions) SignUp(ctx context.Context, input SignupInput) (Session, erro
 	case "corporate", "csr_partner":
 		input.Role = "corporate"
 	default:
-		return Session{}, ErrInvalidRole
+		return User{}, ErrInvalidRole
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Email = values.NormalizeToken(input.Email)
 	if input.Name == "" || input.Email == "" || input.Password == "" {
-		return Session{}, ErrMissingFields
+		return User{}, ErrMissingFields
 	}
 	if len(input.Password) > 72 {
-		return Session{}, ErrPasswordLength
+		return User{}, ErrPasswordLength
 	}
 	input.CompanyName = strings.TrimSpace(input.CompanyName)
 	if input.Role == "corporate" && input.CompanyName == "" {
@@ -112,19 +120,15 @@ func (s *Sessions) SignUp(ctx context.Context, input SignupInput) (Session, erro
 	}
 	input.VolunteerProfile.normalize()
 	if tooLong(input.Name, input.Email, input.CompanyName) || input.VolunteerProfile.tooLong() {
-		return Session{}, ErrFieldLength
+		return User{}, ErrFieldLength
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 	if err != nil {
-		return Session{}, err
+		return User{}, err
 	}
 	input.Password = ""
-	user, err := s.store.CreateAccount(ctx, input, string(hash))
-	if err != nil {
-		return Session{}, err
-	}
-	return s.newSession(user)
+	return s.store.CreateAccount(ctx, input, string(hash))
 }
 
 func (s *Sessions) UpdateProfile(ctx context.Context, id string, input ProfileUpdate) (User, error) {
