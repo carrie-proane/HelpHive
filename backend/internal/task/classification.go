@@ -64,13 +64,21 @@ func PeopleMention(description string) *int {
 }
 
 func InferNeedType(description string) string {
-	normalized := strings.ToLower(description)
-	for _, entry := range needKeywords {
-		if containsAny(normalized, entry.words...) {
-			return entry.kind
-		}
+	if kind, ok := MatchNeedType(description); ok {
+		return kind
 	}
 	return "volunteer"
+}
+
+// MatchNeedType reports whether the text contains a recognized need signal.
+func MatchNeedType(description string) (string, bool) {
+	normalized := strings.ToLower(description)
+	for _, entry := range needKeywords {
+		if strings.TrimSpace(normalized) == entry.kind || containsAny(normalized, entry.words...) {
+			return entry.kind, true
+		}
+	}
+	return "", false
 }
 
 func NormalizeNeedType(value, description string) string {
@@ -92,16 +100,24 @@ func NormalizeNeedType(value, description string) string {
 }
 
 func InferSeverity(description string) string {
+	if severity, ok := MatchSeverity(description); ok {
+		return severity
+	}
+	return "urgent"
+}
+
+// MatchSeverity recognizes severity cues without assigning a default.
+func MatchSeverity(description string) (string, bool) {
 	normalized := strings.ToLower(description)
 	switch {
 	case containsAny(normalized, "critical", "emergency", "urgent help", "immediate", "severe", "no water", "medical emergency"):
-		return "critical"
+		return "critical", true
 	case containsAny(normalized, "urgent", "today", "soon", "backlog", "shortage", "delay"):
-		return "urgent"
+		return "urgent", true
 	case containsAny(normalized, "stable", "routine", "regular", "planned", "follow up"):
-		return "stable"
+		return "stable", true
 	default:
-		return "urgent"
+		return "", false
 	}
 }
 
