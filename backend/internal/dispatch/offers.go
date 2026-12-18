@@ -51,6 +51,11 @@ func ScoreOffer(work task.Work, volunteer task.Candidate, reliability float64, o
 	if !eligible {
 		return NearbyMatch{}, 0, false
 	}
+	return match, OfferScore(work, reliability, match), true
+}
+
+// OfferScore can also be used after the routing engine refines the ETA.
+func OfferScore(work task.Work, reliability float64, match NearbyMatch) float64 {
 	urgency := 0.5
 	switch work.Severity {
 	case "critical":
@@ -63,7 +68,7 @@ func ScoreOffer(work task.Work, volunteer task.Candidate, reliability float64, o
 	if reliability == 0 {
 		reliability = 0.5
 	}
-	score := 5*match.SkillMatchLevel + 180/float64(match.RouteTimeSeconds) + 2*urgency +
+	score := 5*match.SkillMatchLevel + 180/float64(max(60, match.RouteTimeSeconds)) + 2*urgency +
 		2*reliability + 2*match.LanguageMatchLevel
-	return match, math.Round(score*1000) / 1000, true
+	return math.Round(score*1000) / 1000
 }
