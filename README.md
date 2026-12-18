@@ -35,7 +35,7 @@ NGO workers and administrators can submit manual reports and vet high-impact tas
 
 Signed-in users can submit GPS-backed reports and confirm them through the task API. Nearby reports of the same category can corroborate an existing task. NGO workers and administrators can make a verification decision, which updates each reporter's trust score. The API also accepts manually pinned tasks.
 
-Volunteers can update their location, find nearby open tasks, and accept or leave assignments. Nearby results use straight-line distances and estimated travel times. Accepting or declining a task records the outcome in PostgreSQL. Volunteers can also opt in to automatic offers from the task page. Location updates look for a matching open task when the volunteer is available, and the notification stream delivers pending offers. Volunteers choose whether to accept each offer.
+Volunteers can update their location, find nearby open tasks, and accept or leave assignments. Redis indexes eligible tasks and volunteers from a fresh PostgreSQL snapshot during dispatch searches, with direct database searches available when Redis is unavailable. Nearby results and automatic offers can use OSRM or GraphHopper for road distances and travel times, with straight-line estimates as the routing fallback. Accepting or declining a task records the outcome in PostgreSQL. Volunteers can also opt in to automatic offers from the task page. Location updates look for a matching open task when the volunteer is available, and the notification stream delivers pending offers. Volunteers choose whether to accept each offer.
 
 Administrators can run priority-based volunteer matching, with complete buddy teams required for high-risk tasks, and inspect the H3 spatial grid of available volunteers and unassigned tasks. Volunteers and coordinators can record dispatch outcomes through the API. Task transitions, volunteer availability and trust updates are committed together.
 
@@ -49,7 +49,13 @@ NGO workers and administrators can submit up to ten survey images per batch or o
 
 WhatsApp intake accepts locality names or location pins, collects the need type and severity, and creates a task for the NGO desk. High-impact reports enter coordinator vetting. Conversation state, message history and task creation share a database transaction, and repeat deliveries of the same message ID reuse the original reply.
 
-All 44 original API routes are implemented in Go. Task-triggered dispatch, WebSocket notifications, and route-engine and Redis integration are still being migrated.
+All 44 original API routes are implemented in Go. Task-triggered dispatch and WebSocket notifications are still being migrated.
+
+### Dispatch integration setup
+
+Redis is enabled by default and uses `REDIS_URL`. Set `DISPATCH_USE_REDIS=false` to use PostgreSQL directly. The indexes are refreshed atomically on each dispatch search, and PostgreSQL still checks assignment eligibility before reserving a task.
+
+To enable remote routing, set `DISPATCH_REMOTE_ROUTING=true`, `ROUTING_ENGINE=osrm` (or `graphhopper`), and `ROUTING_ENGINE_URL` to your routing server's base URL. GraphHopper can also use `ROUTING_ENGINE_API_KEY`. The default request timeout is 800 ms (`DISPATCH_ROUTE_TIMEOUT_MS`), and the five highest-ranked candidates are refined concurrently (`DISPATCH_MAX_ROUTE_CANDIDATES`).
 
 ### WhatsApp webhook setup
 
