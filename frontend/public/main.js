@@ -2694,8 +2694,8 @@ async function initImpactPage(currentUser) {
     }
     companyField.innerHTML = companies
       .map(
-        (company) => `<option value="${company.id}" ${company.id === currentUser.companyId ? "selected" : ""
-          }>${company.name}</option>`
+        (company) => `<option value="${escapeHtml(company.id)}" ${company.id === currentUser.companyId ? "selected" : ""
+          }>${escapeHtml(company.name)}</option>`
       )
       .join("");
   }
@@ -2706,7 +2706,7 @@ async function initImpactPage(currentUser) {
     }
 
     const fallbackName = currentUser.companyName || "Linked company";
-    companyField.innerHTML = `<option value="${currentUser.companyId || ""}">${fallbackName}</option>`;
+    companyField.innerHTML = `<option value="${escapeHtml(currentUser.companyId || "")}">${escapeHtml(fallbackName)}</option>`;
   }
 
   function renderMetrics(report) {
@@ -2717,7 +2717,7 @@ async function initImpactPage(currentUser) {
         <article class="metric-card">
           <span class="panel-kicker">Volunteer hours</span>
           <strong>${totals.volunteerHours || 0}</strong>
-          <p class="muted">Logged through ${report.company.name} contributions and field work.</p>
+          <p class="muted">Logged through ${escapeHtml(report.company.name)} contributions and field work.</p>
           <div class="spark"></div>
         </article>
         <article class="metric-card">
@@ -2756,8 +2756,8 @@ async function initImpactPage(currentUser) {
           .map(
             (line) => `
                 <li>
-                  <span>${line.title}</span>
-                  <strong>${line.meta}</strong>
+                  <span>${escapeHtml(line.title)}</span>
+                  <strong>${escapeHtml(line.meta)}</strong>
                 </li>
               `
           )
@@ -2792,25 +2792,8 @@ async function initImpactPage(currentUser) {
     if (_csrAreaChart) { _csrAreaChart.destroy(); _csrAreaChart = null; }
     if (_csrDonutChart) { _csrDonutChart.destroy(); _csrDonutChart = null; }
 
-    /* ── Pad sparse monthly data with surrounding empty months for visual context ── */
-    const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let paddedSeries = series;
-    if (series.length > 0 && series.length < 4) {
-      const firstMonthStr = series[0].month;
-      let firstIdx = MONTH_NAMES.indexOf(firstMonthStr);
-      if (firstIdx === -1) firstIdx = 0;
-      const startIdx = Math.max(0, firstIdx - 2);
-      const lastMonthStr = series[series.length - 1].month;
-      let lastIdx = MONTH_NAMES.indexOf(lastMonthStr);
-      if (lastIdx === -1) lastIdx = firstIdx;
-      const endIdx = Math.min(11, lastIdx + 2);
-      const lookup = {};
-      series.forEach(function (e) { lookup[e.month] = e.hours; });
-      paddedSeries = [];
-      for (let i = startIdx; i <= endIdx; i++) {
-        paddedSeries.push({ month: MONTH_NAMES[i], hours: lookup[MONTH_NAMES[i]] || 0 });
-      }
-    }
+    // Go provides chronological month labels, including the year when needed.
+    const paddedSeries = series;
 
     /* ── Donut palette ── */
     const DONUT_COLORS = [
@@ -3106,7 +3089,7 @@ async function initImpactPage(currentUser) {
         donutLegend.innerHTML = catSummary.map(function (c, i) {
           return '<div class="impact-viz__legend-item">' +
             '<span class="impact-viz__legend-dot" style="background:' + DONUT_COLORS[i % DONUT_COLORS.length] + '"></span>' +
-            '<span class="impact-viz__legend-text">' + c.label + '</span>' +
+            '<span class="impact-viz__legend-text">' + escapeHtml(c.label) + '</span>' +
             '<span class="impact-viz__legend-count">' + c.value + '</span>' +
             '</div>';
         }).join("");
@@ -3130,7 +3113,7 @@ async function initImpactPage(currentUser) {
     const queryString = buildQueryString(filters);
     const report =
       selectedCompanyId && roleKey === "ngo_admin"
-        ? await apiFetch(`/api/companies/${selectedCompanyId}/csr-stats${queryString}`)
+        ? await apiFetch(`/api/companies/${encodeURIComponent(selectedCompanyId)}/csr-stats${queryString}`)
         : await apiFetch(`/api/csr-report${queryString}`);
     renderMetrics(report);
     renderImpactChart(report);
@@ -3140,11 +3123,11 @@ async function initImpactPage(currentUser) {
       receiptButton.onclick = async () => {
         try {
           setLoadingState(true, "Generating the branded PDF report.");
-          const generated = await apiFetch(`/api/companies/${report.company.id}/report`, {
+          const generated = await apiFetch(`/api/companies/${encodeURIComponent(report.company.id)}/report`, {
             method: "POST",
             body: filters
           });
-          window.open(generated.downloadUrl, "_blank");
+          await downloadCSRReport(generated);
           showGlobalBanner("CSR report exported.", "success");
         } catch (error) {
           showGlobalBanner(error.message || "Could not export the CSR report.", "error");
@@ -3197,6 +3180,26 @@ async function initImpactPage(currentUser) {
       `;
     }
     showGlobalBanner(error.message || "Could not load the CSR dashboard.", "error");
+  }
+}
+
+async function downloadCSRReport(generated) {
+  const response = await fetch(`${API_URL}${generated.downloadUrl}`, {
+    headers: { Authorization: `Bearer ${getToken()}` }
+  });
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) {
+    throw new Error("Could not download the generated CSR report.");
+  }
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = generated.filename || "csr-report.pdf";
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   }
 }
 
