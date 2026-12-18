@@ -47,7 +47,15 @@ Corporate partners and administrators can view company contributions, funded tas
 
 NGO workers and administrators can submit up to ten survey images per batch or one voice recording (20 MB per file). Go combines Tesseract and optional Gemini image extraction, and uses Gemini for audio transcription. Low-confidence and partially unreadable batches enter the review queue. High-impact clear reports enter coordinator vetting. Tasks, review records and uploaded evidence are saved together in PostgreSQL. Evidence downloads require the reporter's or an administrator's session.
 
-Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, and WhatsApp intake are still being migrated.
+WhatsApp intake accepts locality names or location pins, collects the need type and severity, and creates a task for the NGO desk. High-impact reports enter coordinator vetting. Conversation state, message history and task creation share a database transaction, and repeat deliveries of the same message ID reuse the original reply.
+
+All 44 original API routes are implemented in Go. Task-triggered dispatch, WebSocket notifications, and route-engine and Redis integration are still being migrated.
+
+### WhatsApp webhook setup
+
+Set `TWILIO_AUTH_TOKEN` to your Twilio auth token and `TWILIO_WEBHOOK_URL` to the exact public webhook URL ending in `/api/whatsapp`. Set `TWILIO_ACCOUNT_SID` to check the sending Twilio account. Configure Twilio's incoming WhatsApp webhook to use POST. The server verifies the request signature and returns a TwiML message reply.
+
+For local development without a Twilio account, start with `TWILIO_ALLOW_UNSIGNED=true` and leave `TWILIO_AUTH_TOKEN` empty. Send JSON or form fields such as `From`, `Body`, `MessageSid`, `Latitude` and `Longitude` to `/api/whatsapp`. Local simulation returns a JSON reply. Use a new message ID for each conversational step and the same ID when retrying a message.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
