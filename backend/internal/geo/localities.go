@@ -13,6 +13,14 @@ func LocalityCoordinates(text string) Coordinates {
 
 // DetectLocality returns the display name and coordinates for free-text reports.
 func DetectLocality(text string) (string, Coordinates) {
+	if name, coordinates, ok := FindLocality(text); ok {
+		return name, coordinates
+	}
+	return DefaultLocalityName, Coordinates{Latitude: 18.5204, Longitude: 73.8567}
+}
+
+// FindLocality distinguishes a recognized area from the default map center.
+func FindLocality(text string) (string, Coordinates, bool) {
 	normalized := strings.ToLower(text)
 	for _, locality := range [...]struct {
 		name string
@@ -29,8 +37,11 @@ func DetectLocality(text string) (string, Coordinates) {
 		{"Wakad", Coordinates{18.5981, 73.7637}},
 	} {
 		if strings.Contains(normalized, strings.ToLower(locality.name)) {
-			return locality.name, locality.Coordinates
+			return locality.name, locality.Coordinates, true
 		}
 	}
-	return DefaultLocalityName, Coordinates{Latitude: 18.5204, Longitude: 73.8567}
+	if strings.Contains(normalized, "pune") || strings.Contains(normalized, "पुणे") {
+		return DefaultLocalityName, Coordinates{Latitude: 18.5204, Longitude: 73.8567}, true
+	}
+	return "", Coordinates{}, false
 }
