@@ -42,6 +42,7 @@ func registerIntakeRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.Se
 		}))
 	}
 	registerMediaIntakeRoutes(mux, pool, sessions)
+	registerWhatsAppRoute(mux, pool)
 }
 
 func manualNeed(store postgres.IntakeStore) func(http.ResponseWriter, *http.Request, account.User) {
