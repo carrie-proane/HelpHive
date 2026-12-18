@@ -3337,6 +3337,7 @@ async function initAdminPage() {
 
   if (matchButton) {
     matchButton.addEventListener("click", async () => {
+      matchButton.disabled = true;
       try {
         const result = await apiFetch("/api/match", {
           method: "POST"
@@ -3348,25 +3349,25 @@ async function initAdminPage() {
               .map(
                 (match) => `
                     <article class="dashboard-shell teal">
-                      <h3>${match.taskTitle}</h3>
-                      <p class="muted">${match.locationName}</p>
+                      <h3>${escapeHtml(match.taskTitle)}</h3>
+                      <p class="muted">${escapeHtml(match.locationName)}</p>
                       <p class="helper-copy">
-                        Required: ${(match.requiredSkills || []).map(prettyLabel).join(", ") || "General support"}
+                        Required: ${escapeHtml((match.requiredSkills || []).map(prettyLabel).join(", ") || "General support")}
                       </p>
                       ${match.complementarySkills?.length
-                    ? `<p class="helper-copy">Complementary: ${match.complementarySkills.map(prettyLabel).join(", ")}</p>`
+                    ? `<p class="helper-copy">Complementary: ${escapeHtml(match.complementarySkills.map(prettyLabel).join(", "))}</p>`
                     : ""
                   }
-                      <p>${match.volunteers.length ? match.volunteers.map((user) => user.name).join(" + ") : "No strong match yet"}</p>
+                      <p>${match.volunteers.length ? escapeHtml(match.volunteers.map((user) => user.name).join(" + ")) : "No assignment created"}</p>
                       <p class="helper-copy">${match.safetyMode === "buddy_required" ? "Buddy team required" : "Solo-safe assignment"}</p>
                       ${match.volunteers.length
-                    ? `<p class="helper-copy">${match.volunteers
+                    ? `<p class="helper-copy">${escapeHtml(match.volunteers
                       .map((user) => `${user.name}: ${(user.reasons || []).join(", ")}`)
-                      .join(" · ")}</p>`
+                      .join(" · "))}</p>`
                     : ""
                   }
                       ${match.warnings?.length
-                    ? `<p class="helper-copy">${match.warnings.join(" · ")}</p>`
+                    ? `<p class="helper-copy">${escapeHtml(match.warnings.join(" · "))}</p>`
                     : ""
                   }
                     </article>
@@ -3380,6 +3381,8 @@ async function initAdminPage() {
         await refreshAdmin();
       } catch (error) {
         showGlobalBanner(error.message || "Could not run volunteer matching.", "error");
+      } finally {
+        matchButton.disabled = false;
       }
     });
   }
