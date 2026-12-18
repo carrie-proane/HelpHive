@@ -41,6 +41,7 @@ func registerIntakeRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.Se
 			route.handle(w, r, user)
 		}))
 	}
+	registerMediaIntakeRoutes(mux, pool, sessions)
 }
 
 func manualNeed(store postgres.IntakeStore) func(http.ResponseWriter, *http.Request, account.User) {
