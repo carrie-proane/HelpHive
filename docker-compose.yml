@@ -35,7 +35,15 @@
         DATABASE_URL: postgres://postgres:postgres@postgres:5432/kindredpune?sslmode=disable
         JWT_SECRET: ${JWT_SECRET:-}
         SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
-        REDIS_URL: redis://redis:6379
+        REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+        DISPATCH_USE_REDIS: ${DISPATCH_USE_REDIS:-true}
+        DISPATCH_REDIS_CONNECT_TIMEOUT_MS: ${DISPATCH_REDIS_CONNECT_TIMEOUT_MS:-1000}
+        DISPATCH_REMOTE_ROUTING: ${DISPATCH_REMOTE_ROUTING:-false}
+        ROUTING_ENGINE: ${ROUTING_ENGINE:-osrm}
+        ROUTING_ENGINE_URL: ${ROUTING_ENGINE_URL:-}
+        ROUTING_ENGINE_API_KEY: ${ROUTING_ENGINE_API_KEY:-}
+        DISPATCH_ROUTE_TIMEOUT_MS: ${DISPATCH_ROUTE_TIMEOUT_MS:-800}
+        DISPATCH_MAX_ROUTE_CANDIDATES: ${DISPATCH_MAX_ROUTE_CANDIDATES:-5}
         OCR_LANGUAGES: ${OCR_LANGUAGES:-eng+hin+mar}
         OCR_CONFIDENCE_THRESHOLD: ${OCR_CONFIDENCE_THRESHOLD:-0.8}
         OCR_LOW_CONFIDENCE_WORD_THRESHOLD: ${OCR_LOW_CONFIDENCE_WORD_THRESHOLD:-0.72}
@@ -53,7 +61,8 @@
         postgres:
           condition: service_healthy
         redis:
-          condition: service_healthy
+          condition: service_started
+          required: false
 
   volumes:
     postgres_data:
