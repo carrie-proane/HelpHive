@@ -37,7 +37,9 @@ Volunteers can update their location, find nearby open tasks, and accept or leav
 
 Signed-in users can view the overview metrics, live issue map, and alerts. Alerts group recent reports by need type and locality and weight them by severity and age. The administrator dashboard also shows review and vetting counts, active SOS records, and recent open tasks.
 
-Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, survey OCR, audio and WhatsApp intake, SOS actions, and CSR reporting are still being migrated.
+Volunteers can raise SOS alerts, and NGO workers and administrators can view and resolve them. Repeated submissions update an existing active alert without awarding points again. Corporate partners and administrators can register NGO accounts, and signed-in users can view NGO task statistics. Corporate partners see statistics for tasks sponsored by their own company.
+
+Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, survey OCR, audio and WhatsApp intake, and CSR reporting are still being migrated.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
