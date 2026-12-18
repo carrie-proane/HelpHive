@@ -18,6 +18,7 @@ func NewRouter(public *os.Root, pool *sql.DB, sessions *account.Sessions) http.H
 	registerTaskRoutes(mux, pool, sessions)
 	registerDispatchRoutes(mux, pool, sessions)
 	registerDashboardRoutes(mux, pool, sessions)
+	registerCoordinationRoutes(mux, pool, sessions)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
