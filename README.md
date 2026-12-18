@@ -23,7 +23,7 @@ Install Go 1.26 or newer. From the backend directory, run:
 HOST=127.0.0.1 PORT=8081 go run ./cmd/helphive
 ```
 
-Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initialize a PostgreSQL database, `JWT_SECRET` with a key of at least 32 bytes to enable sign-in, and `SEED_DEMO_DATA=true` if you want demo accounts. See the [environment template](.env.example) for example settings.
+Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initialize a PostgreSQL database, `JWT_SECRET` with a key of at least 32 bytes to enable sign-in, and `SEED_DEMO_DATA=true` if you want demo accounts. CSR PDF export requires Chromium or Google Chrome on your PATH, or the executable path in `HELPHIVE_CHROME_BIN`. Docker includes Chromium and its fonts. See the [environment template](.env.example) for example settings.
 
 ## Migration status
 
@@ -39,11 +39,13 @@ Signed-in users can view the overview metrics, live issue map, and alerts. Alert
 
 Volunteers can raise SOS alerts, and NGO workers and administrators can view and resolve them. Repeated submissions update an existing active alert without awarding points again. Corporate partners and administrators can register NGO accounts, and signed-in users can view NGO task statistics. Corporate partners see statistics for tasks sponsored by their own company.
 
-Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, survey OCR, audio and WhatsApp intake, and CSR reporting are still being migrated.
+Corporate partners and administrators can view company contributions, funded task receipts, impact indicators and monthly activity, filtered by date range and NGO. Go builds the PDF report from the same data using an HTML template and Chromium. Reports are stored in PostgreSQL and require authorized access to download. NGO filtering applies to funded tasks, since contribution records are company-wide.
+
+Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, survey OCR, and audio and WhatsApp intake are still being migrated.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
-The `orginal/node-backend` branch preserves the Express implementation as a reference for porting and comparing workflows. The Go branch retains the database migrations, demo seed data, OCR language data, CSR report template, and browser JavaScript.
+The `orginal/node-backend` branch preserves the Express implementation as a reference for porting and comparing workflows. The Go branch retains the database migrations, demo seed data, OCR language data, and browser JavaScript.
 
 ## Repository layout
 
@@ -53,7 +55,6 @@ backend/
   internal/      HTTP routes, PostgreSQL access, configuration, and feature rules
   data/          Demo seed data
   migrations/    SQL migrations
-  templates/     CSR report template
   Dockerfile     Go backend container
 frontend/
   public/        Served HTML, CSS, browser JavaScript, and image assets
