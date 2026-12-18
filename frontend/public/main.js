@@ -727,6 +727,44 @@ function createFileSelectionKey(file) {
   return [file?.name || "", file?.size || 0, file?.lastModified || 0].join(":");
 }
 
+function reportImageAttributes(url) {
+  if (/^\/api\/report-media\/[A-Za-z0-9_-]+$/.test(url)) {
+    return `data-report-media="${escapeHtml(url)}"`;
+  }
+  return `src="${escapeHtml(url)}"`;
+}
+
+async function hydrateReportImages(root) {
+  const images = [...root.querySelectorAll("img[data-report-media]")];
+  await Promise.allSettled(images.map(async (img) => {
+    try {
+      const response = await fetch(`${API_URL}${img.dataset.reportMedia}`, {
+        headers: { Authorization: `Bearer ${getToken()}` }
+      });
+      if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) {
+        throw new Error("Image unavailable");
+      }
+      const objectUrl = URL.createObjectURL(await response.blob());
+      if (!img.isConnected) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      const release = () => URL.revokeObjectURL(objectUrl);
+      img.addEventListener("load", release, { once: true });
+      img.addEventListener("error", release, { once: true });
+      img.src = objectUrl;
+    } catch {
+      img.alt = "Survey image unavailable";
+    }
+  }));
+}
+
+function intakeStatusLabel(need = {}) {
+  if (need.needsReview || need.status === "pending_review") return "Flagged for admin review";
+  if (need.status === "pending_vetting") return "Awaiting coordinator vetting";
+  return "Ready for the volunteer feed";
+}
+
 function buildReviewImageGalleryMarkup(item = {}) {
   const imageUrls = Array.isArray(item.imageUrls) ? item.imageUrls.filter(Boolean) : [];
   const normalizedUrls = [...new Set([item.imageUrl, ...imageUrls].filter(Boolean))];
@@ -742,7 +780,7 @@ function buildReviewImageGalleryMarkup(item = {}) {
         (url, index) => `
             <figure class="review-image-frame">
               <img
-                src="${escapeHtml(url)}"
+                ${reportImageAttributes(url)}
                 alt="${escapeHtml(`${item.title || "Survey"} image ${index + 1}`)}"
                 loading="lazy"
               />
@@ -958,7 +996,7 @@ function buildOcrCarouselCardMarkup(entry = {}, index = 0, activeIndex = 0, inte
   return `
     <button class="ocr-carousel-card ${activeClass} ${staticClass}" ${actionAttributes}>
       ${entry.imageUrl
-      ? `<img src="${escapeHtml(entry.imageUrl)}" alt="${escapeHtml(entry.filename || `Survey image ${index + 1}`)}" loading="lazy" />`
+      ? `<img ${reportImageAttributes(entry.imageUrl)} alt="${escapeHtml(entry.filename || `Survey image ${index + 1}`)}" loading="lazy" />`
       : ""}
       <strong>${escapeHtml(entry.filename || `Survey image ${index + 1}`)}</strong>
       <p class="helper-copy">Confidence: ${escapeHtml(entry.error ? "Not available" : formatConfidence(confidence))}</p>
@@ -979,7 +1017,7 @@ function buildOcrExpandedPreviewMarkup(entry = {}) {
         Confidence: ${escapeHtml(entry.error ? "Not available" : formatConfidence(entry.ocr?.averageConfidence))}
         · ${escapeHtml(entry.capturedClearly ? "Captured clearly" : entry.error ? "Processing failed" : "Captured unclearly")}
       </p>
-      <img src="${escapeHtml(entry.imageUrl)}" alt="${escapeHtml(entry.filename || "Expanded survey image")}" loading="lazy" />
+      <img ${reportImageAttributes(entry.imageUrl)} alt="${escapeHtml(entry.filename || "Expanded survey image")}" loading="lazy" />
     </div>
   `;
 }
@@ -1022,7 +1060,7 @@ function buildOcrBatchModalMarkup(payload = {}, activeIndex = 0) {
   const selectedEntry = results[activeIndex] || results[0] || {};
   const hasMultipleImages = results.length > 1;
   const taskTitle = payload.task?.title || "Extracted survey result";
-  const statusLabel = payload.task?.needsReview ? "Flagged for admin review" : "Ready for the volunteer feed";
+  const statusLabel = intakeStatusLabel(payload.task);
   const extractedText = getMergedOcrContent(payload);
 
   return `
@@ -3329,6 +3367,7 @@ async function initAdminPage() {
             )
             .join("")
           : renderEmptyState("The review queue is clear right now.");
+        void hydrateReportImages(reviewQueue);
       }
     } catch (error) {
       showGlobalBanner(error.message || "Could not load the admin dashboard.", "error");
@@ -3509,7 +3548,7 @@ async function initReportPage() {
   const ocrProgressLabels = [
     "Uploading image...",
     "Running OCR extraction...",
-    "Analysing with Gemini...",
+    "Checking extraction confidence...",
     "Structuring results..."
   ];
 
@@ -3688,6 +3727,7 @@ async function initReportPage() {
     }
 
     ocrResultModalContent.innerHTML = buildOcrBatchModalMarkup(latestOcrPayload, activeOcrModalIndex);
+    void hydrateReportImages(ocrResultModalContent);
   }
 
   function openOcrResultModal(index = 0) {
@@ -3810,6 +3850,10 @@ async function initReportPage() {
         incomingFiles.forEach((file) => {
           const key = createFileSelectionKey(file);
           if (!existingKeys.has(key)) {
+            if (selectedSurveyFiles.length >= 10) {
+              setOcrUploadError("Select up to 10 survey images per batch.");
+              return;
+            }
             selectedSurveyFiles.push(file);
             existingKeys.add(key);
           }
@@ -3861,7 +3905,6 @@ async function initReportPage() {
           method: "POST",
           body: formData
         });
-        console.log("OCR response:", result);
         completeOcrProgress();
         renderOcrSummary(result);
         const summary = result.summary || {};
@@ -3901,7 +3944,7 @@ async function initReportPage() {
           }
         });
         mediaRecorder.addEventListener("stop", () => {
-          recordedAudioBlob = new Blob(recordedChunks, { type: "audio/webm" });
+          recordedAudioBlob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
           if (voicePreview) {
             voicePreview.src = URL.createObjectURL(recordedAudioBlob);
             voicePreview.classList.remove("hidden");
@@ -3921,6 +3964,8 @@ async function initReportPage() {
   if (audioForm) {
     audioForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const submitButton = audioForm.querySelector('button[type="submit"]');
+      if (submitButton?.disabled) return;
       const formData = new FormData(audioForm);
 
       if (!formData.get("audio")?.size && recordedAudioBlob) {
@@ -3933,6 +3978,7 @@ async function initReportPage() {
       }
 
       try {
+        if (submitButton) submitButton.disabled = true;
         const result = await apiFetch("/api/voice", {
           method: "POST",
           body: formData
@@ -3940,12 +3986,13 @@ async function initReportPage() {
         if (audioResult) {
           audioResult.innerHTML = `
             <strong>Voice transcription</strong>
-            <p class="helper-copy">Provider: ${result.transcript.provider} · Model: ${result.transcript.model}</p>
-            <p class="helper-copy">Languages: ${(result.transcript.languagesDetected || []).join(", ") || "Unspecified"}</p>
-            <pre>${result.transcript.text}</pre>
-            <p class="helper-copy">Classified as ${capitalize(result.need.type)} with ${capitalize(result.need.severity)} severity.</p>
+            <p class="helper-copy">Provider: ${escapeHtml(result.transcript.provider)} · Model: ${escapeHtml(result.transcript.model)}</p>
+            <p class="helper-copy">Languages: ${escapeHtml((result.transcript.languagesDetected || []).join(", ") || "Unspecified")}</p>
+            <pre>${escapeHtml(result.transcript.text)}</pre>
+            <p class="helper-copy">Classified as ${escapeHtml(capitalize(result.need.type))} with ${escapeHtml(capitalize(result.need.severity))} severity.</p>
+            <p class="helper-copy">${escapeHtml(intakeStatusLabel(result.need))}</p>
             ${result.transcript.keyPhrases?.length
-              ? `<p class="helper-copy">Key phrases: ${result.transcript.keyPhrases.join(", ")}</p>`
+              ? `<p class="helper-copy">Key phrases: ${escapeHtml(result.transcript.keyPhrases.join(", "))}</p>`
               : ""
             }
           `;
@@ -3959,6 +4006,8 @@ async function initReportPage() {
         }
       } catch (error) {
         showGlobalBanner(error.message || "Audio upload failed.", "error");
+      } finally {
+        if (submitButton) submitButton.disabled = false;
       }
     });
   }
