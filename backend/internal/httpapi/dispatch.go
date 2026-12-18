@@ -48,6 +48,7 @@ func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.
 	notifications := dispatchNotifications(store, sessions)
 	mux.HandleFunc("GET /api/volunteers/{id}/notifications", notifications)
 	mux.HandleFunc("GET /volunteers/{id}/notifications", notifications)
+	registerDispatchAdminRoutes(mux, pool, sessions, config, configErr)
 }
 
 func dispatchLocation(store postgres.TaskStore, config dispatch.Config, configErr error) func(http.ResponseWriter, *http.Request, account.User) {
