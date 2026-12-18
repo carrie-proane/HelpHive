@@ -13,6 +13,9 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/helphive ./cmd/helphive
 
 FROM debian:bookworm-slim
 
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/helphive /usr/local/bin/helphive
