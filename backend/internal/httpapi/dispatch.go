@@ -94,8 +94,8 @@ func dispatchLocation(store postgres.TaskStore, config dispatch.Config, configEr
 		var rematch []dispatchRematch
 		if configErr == nil && radius > 0 && location.DispatchMode == dispatch.ModeAutoAssign && location.Status == "available" {
 			rematch = []dispatchRematch{}
-			offer, err := store.OfferAutomaticTask(r.Context(), location.ID, dispatch.NearbyOptions{
-				RadiusMeters: radius, SpeedKMPH: config.AverageSpeedKMPH,
+			offer, err := store.OfferAutomaticTask(r.Context(), location.ID, dispatch.SearchOptions{
+				NearbyOptions: dispatch.NearbyOptions{RadiusMeters: radius, SpeedKMPH: config.AverageSpeedKMPH}, Config: config,
 			})
 			if err != nil {
 				slog.Warn("Automatic dispatch offer failed", "error", err)
@@ -190,9 +190,12 @@ func nearbyDispatchTasks(store postgres.TaskStore, config dispatch.Config, confi
 			writeAccountError(w, http.StatusServiceUnavailable, "Nearby tasks are unavailable.")
 			return
 		}
-		options := dispatch.NearbyOptions{
-			RadiusMeters: radius, SpeedKMPH: config.AverageSpeedKMPH,
-			SortByUrgency: strings.EqualFold(query.Get("sort"), "urgency"),
+		options := dispatch.SearchOptions{
+			NearbyOptions: dispatch.NearbyOptions{
+				RadiusMeters: radius, SpeedKMPH: config.AverageSpeedKMPH,
+				SortByUrgency: strings.EqualFold(query.Get("sort"), "urgency"),
+			},
+			Config: config,
 		}
 		tasks, err := store.Nearby(r.Context(), user, strings.TrimSpace(query.Get("volunteerId")), options)
 		if err != nil {

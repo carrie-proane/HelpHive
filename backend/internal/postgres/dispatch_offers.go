@@ -16,13 +16,13 @@ import (
 
 // OfferAutomaticTask picks one task for an available, opted-in volunteer.
 // Selection is read-only. The final reservation rechecks both rows under locks.
-func (s TaskStore) OfferAutomaticTask(ctx context.Context, profileID string, options dispatch.NearbyOptions) (*dispatch.Offer, error) {
-	candidate, ids, err := s.rankAutomaticTasks(ctx, profileID, options)
+func (s TaskStore) OfferAutomaticTask(ctx context.Context, profileID string, options dispatch.SearchOptions) (*dispatch.Offer, error) {
+	candidate, ranked, err := s.rankAutomaticTasks(ctx, profileID, options)
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		offered, volunteerAvailable, err := s.reserveDispatchOffer(ctx, id, candidate, options)
+	for _, entry := range ranked {
+		offered, volunteerAvailable, err := s.reserveDispatchOffer(ctx, entry, candidate, options.NearbyOptions)
 		if err != nil || offered != nil || !volunteerAvailable {
 			return offered, err
 		}
@@ -30,8 +30,14 @@ func (s TaskStore) OfferAutomaticTask(ctx context.Context, profileID string, opt
 	return nil, nil
 }
 
-func (s TaskStore) rankAutomaticTasks(ctx context.Context, profileID string, options dispatch.NearbyOptions) (task.Candidate, []string, error) {
-	tx, err := s.pool.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+type rankedTask struct {
+	work  task.Work
+	match dispatch.NearbyMatch
+	score float64
+}
+
+func (s TaskStore) rankAutomaticTasks(ctx context.Context, profileID string, options dispatch.SearchOptions) (task.Candidate, []rankedTask, error) {
+	tx, err := s.pool.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return task.Candidate{}, nil, err
 	}
@@ -52,50 +58,60 @@ func (s TaskStore) rankAutomaticTasks(ctx context.Context, profileID string, opt
 	}
 	candidate := roster[index]
 	candidate.Coordinates = point
+	ids, err := redisDispatchTasks(ctx, tx, options, *point)
+	if err != nil {
+		return task.Candidate{}, nil, err
+	}
 	rows, err := tx.QueryContext(ctx, workSelection+`
 		WHERE t.status = $1 AND t.completed_at IS NULL AND t.location IS NOT NULL AND NOT t.is_assigned
+		  AND ($3::text[] IS NULL OR t.id = ANY($3::text[]))
 		  AND NOT EXISTS (
 			SELECT 1 FROM assignments a WHERE a.task_id = t.id
 			  AND (a.status IN ('pending', 'active') OR a.volunteer_id = $2)
 		  )
 		ORDER BY t.id
-	`, task.StatusOpen, profileID)
+	`, task.StatusOpen, profileID, ids)
 	if err != nil {
 		return task.Candidate{}, nil, err
 	}
 	defer rows.Close()
-	type rankedTask struct {
-		id    string
-		score float64
-	}
 	var ranked []rankedTask
 	for rows.Next() {
 		work, err := scanWork(rows)
 		if err != nil {
 			return task.Candidate{}, nil, err
 		}
-		if _, score, eligible := dispatch.ScoreOffer(work, candidate, trust, options); eligible {
-			ranked = append(ranked, rankedTask{work.ID, score})
+		if match, score, eligible := dispatch.ScoreOffer(work, candidate, trust, options.NearbyOptions); eligible {
+			ranked = append(ranked, rankedTask{work, match, score})
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return task.Candidate{}, nil, err
 	}
-	slices.SortStableFunc(ranked, func(a, b rankedTask) int { return cmp.Compare(b.score, a.score) })
-	ids := make([]string, 0, len(ranked))
-	for _, entry := range ranked {
-		ids = append(ids, entry.id)
+	if err := tx.Commit(); err != nil {
+		return task.Candidate{}, nil, err
 	}
-	return candidate, ids, nil
+	compare := func(a, b rankedTask) int { return cmp.Compare(b.score, a.score) }
+	slices.SortStableFunc(ranked, compare)
+	routes := make([]dispatch.RouteCandidate, 0, len(ranked))
+	for i := range ranked {
+		routes = append(routes, dispatch.RouteCandidate{Destination: *ranked[i].work.Coordinates, Match: &ranked[i].match})
+	}
+	dispatch.RefineRoutes(ctx, options.Config, *point, routes)
+	for i := range ranked {
+		ranked[i].score = dispatch.OfferScore(ranked[i].work, trust, ranked[i].match)
+	}
+	slices.SortStableFunc(ranked, compare)
+	return candidate, ranked, nil
 }
 
-func (s TaskStore) reserveDispatchOffer(ctx context.Context, id string, candidate task.Candidate, options dispatch.NearbyOptions) (*dispatch.Offer, bool, error) {
+func (s TaskStore) reserveDispatchOffer(ctx context.Context, entry rankedTask, candidate task.Candidate, options dispatch.NearbyOptions) (*dispatch.Offer, bool, error) {
 	tx, err := s.pool.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	defer tx.Rollback()
-	work, err := lockWork(ctx, tx, id)
+	work, err := lockWork(ctx, tx, entry.work.ID)
 	if errors.Is(err, task.ErrTaskNotFound) {
 		return nil, true, nil
 	}
@@ -112,16 +128,25 @@ func (s TaskStore) reserveDispatchOffer(ctx context.Context, id string, candidat
 	if err != nil || point == nil {
 		return nil, false, err
 	}
+	previousPoint := candidate.Coordinates
 	candidate.Coordinates = point
 	match, score, eligible := dispatch.ScoreOffer(work, candidate, trust, options)
 	if !eligible {
 		return nil, true, nil
 	}
+	// Reuse the external route only if both endpoints still match the ranked
+	// snapshot. Never hold assignment locks while contacting a routing service.
+	if *previousPoint == *point && *entry.work.Coordinates == *work.Coordinates {
+		match.RouteProvider = entry.match.RouteProvider
+		match.RouteDistanceMeters = entry.match.RouteDistanceMeters
+		match.RouteTimeSeconds = entry.match.RouteTimeSeconds
+		score = dispatch.OfferScore(work, trust, match)
+	}
 	assignmentID := values.CreateID("assignment")
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO assignments (id, task_id, volunteer_id, assigned_at, status, match_score, route_time_seconds, route_distance_meters)
-		VALUES ($1, $2, $3, now(), 'pending', $4, $5, $6)
-	`, assignmentID, work.ID, candidate.ProfileID, score, match.RouteTimeSeconds, match.RouteDistanceMeters)
+		INSERT INTO assignments (id, task_id, volunteer_id, assigned_at, status, match_score, route_time_seconds, route_distance_meters, route_provider)
+		VALUES ($1, $2, $3, now(), 'pending', $4, $5, $6, $7)
+	`, assignmentID, work.ID, candidate.ProfileID, score, match.RouteTimeSeconds, match.RouteDistanceMeters, match.RouteProvider)
 	if err != nil {
 		return nil, false, err
 	}
@@ -204,12 +229,13 @@ func (s TaskStore) PendingDispatchOffer(ctx context.Context, profileID string) (
 	var location string
 	err := s.pool.QueryRowContext(ctx, `
 		SELECT a.id, a.match_score, a.route_time_seconds, a.route_distance_meters,
+		       COALESCE(a.route_provider, CASE WHEN a.route_time_seconds IS NOT NULL THEN 'haversine_fallback' ELSE '' END),
 		       t.id, t.title, t.description, t.severity, t.location_name, COALESCE(t.location::text, '')
 		FROM assignments a JOIN tasks t ON t.id = a.task_id
 		WHERE a.volunteer_id = $1 AND a.status = 'pending' AND t.status = $2 AND t.completed_at IS NULL
 		ORDER BY a.assigned_at, a.id LIMIT 1
 	`, profileID, task.StatusAutoAccepted).Scan(&offer.ID, &offer.Score, &offer.Task.RouteTimeSeconds,
-		&offer.Task.RouteDistanceMeters, &offer.Task.ID, &offer.Task.Title, &offer.Task.Description,
+		&offer.Task.RouteDistanceMeters, &offer.Provider, &offer.Task.ID, &offer.Task.Title, &offer.Task.Description,
 		&offer.Task.Severity, &offer.Task.LocationName, &location)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -222,8 +248,5 @@ func (s TaskStore) PendingDispatchOffer(ctx context.Context, profileID string) (
 	}
 	offer.Type = "task_assigned"
 	offer.Mode = dispatch.ModeAutoAssign
-	if offer.Task.RouteTimeSeconds != nil {
-		offer.Provider = "haversine_fallback"
-	}
 	return &offer, nil
 }
