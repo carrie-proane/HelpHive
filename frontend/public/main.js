@@ -3466,6 +3466,7 @@ async function initAdminPage() {
     }
   });
 
+  document.addEventListener("refreshAdmin", refreshAdmin);
   await refreshAdmin();
 }
 
@@ -4295,11 +4296,11 @@ function initSOSButton(currentUser) {
           longitude = pos.coords.longitude;
         }
       }
-      await apiFetch("/api/volunteers/sos", {
+      const result = await apiFetch("/api/volunteers/sos", {
         method: "POST",
         body: { latitude, longitude }
       });
-      showGlobalBanner("SOS alert sent! Coordinators have been notified.", "success");
+      showGlobalBanner(result.message || "SOS recorded. Coordinators can see the alert.", "success");
     } catch (error) {
       showGlobalBanner(error.message || "Could not send SOS alert.", "error");
     }
@@ -4390,6 +4391,7 @@ async function initAdminVettingAndSOS() {
   const sosStack = document.getElementById("sosAlertStack");
 
   if (!vettingStack && !sosStack) return;
+  let previousCounts = null;
 
   async function refreshVettingAndSOS() {
     try {
@@ -4432,7 +4434,7 @@ async function initAdminVettingAndSOS() {
                 <span class="task-card-kicker">Active</span>
               </div>
               <h3>${escapeHtml(alert.volunteerName || "Unknown volunteer")}</h3>
-              <p class="helper-copy">${alert.latitude && alert.longitude ? `${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}` : "Location unknown"}</p>
+              <p class="helper-copy">${hasMapCoordinates(alert.latitude, alert.longitude) ? `${alert.latitude.toFixed(4)}, ${alert.longitude.toFixed(4)}` : "Location unknown"}</p>
               <div class="review-card-actions">
                 <button class="cta-button" type="button" data-sos-resolve="${escapeHtml(alert.id)}">Resolve</button>
               </div>
@@ -4440,6 +4442,14 @@ async function initAdminVettingAndSOS() {
           `).join("")
           : `<div class="empty-state"><p>No active SOS alerts.</p></div>`;
       }
+      const counts = [
+        vetting.value?.items?.length ?? previousCounts?.[0],
+        sos.value?.alerts?.length ?? previousCounts?.[1]
+      ];
+      if (previousCounts && counts.some((count, index) => count !== previousCounts[index])) {
+        document.dispatchEvent(new Event("refreshAdmin"));
+      }
+      previousCounts = counts;
     } catch (error) {
       console.error("Vetting/SOS refresh error:", error);
     }
