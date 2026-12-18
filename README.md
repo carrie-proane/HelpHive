@@ -17,7 +17,7 @@ Startup creates the schema on a fresh database. Compose enables demo seeding by 
 
 ### Run without Docker
 
-Install Go 1.26 or newer. From the backend directory, run:
+Install Go 1.26 or newer and a C compiler for the H3 spatial-index library. From the backend directory, run:
 
 ```sh
 HOST=127.0.0.1 PORT=8081 go run ./cmd/helphive
@@ -34,6 +34,8 @@ NGO workers and administrators can submit manual reports and vet high-impact tas
 Signed-in users can submit GPS-backed reports and confirm them through the task API. Nearby reports of the same category can corroborate an existing task. NGO workers and administrators can make a verification decision, which updates each reporter's trust score. The API also accepts manually pinned tasks.
 
 Volunteers can update their location, find nearby open tasks, and accept or leave assignments. Nearby results use straight-line distances and estimated travel times. Accepting or declining a task records the outcome in PostgreSQL. Volunteers can also opt in to automatic offers from the task page. Location updates look for a matching open task when the volunteer is available, and the notification stream delivers pending offers. Volunteers choose whether to accept each offer.
+
+Administrators can run priority-based volunteer matching, with complete buddy teams required for high-risk tasks, and inspect the H3 spatial grid of available volunteers and unassigned tasks. Volunteers and coordinators can record dispatch outcomes through the API. Task transitions, volunteer availability and trust updates are committed together.
 
 Signed-in users can view the overview metrics, live issue map, and alerts. Alerts group recent reports by need type and locality and weight them by severity and age. The administrator dashboard also shows review and vetting counts, active SOS records, and recent open tasks.
 
