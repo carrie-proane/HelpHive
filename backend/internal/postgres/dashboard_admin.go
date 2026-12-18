@@ -13,7 +13,7 @@ import (
 type AdminSummary struct {
 	Metrics      []AdminMetric      `json:"metrics"`
 	Alerts       []overview.Alert   `json:"alerts"`
-	SOSAlerts    []DashboardSOS     `json:"sosAlerts"`
+	SOSAlerts    []SOSAlert         `json:"sosAlerts"`
 	VettingCount int                `json:"vettingCount"`
 	OpenTasks    []task.TaskPayload `json:"openTasks"`
 }
@@ -21,17 +21,6 @@ type AdminSummary struct {
 type AdminMetric struct {
 	Label string `json:"label"`
 	Value any    `json:"value"`
-}
-
-type DashboardSOS struct {
-	ID            string     `json:"id"`
-	VolunteerID   string     `json:"volunteerId"`
-	VolunteerName string     `json:"volunteerName"`
-	Latitude      *float64   `json:"latitude"`
-	Longitude     *float64   `json:"longitude"`
-	Status        string     `json:"status"`
-	ResolvedAt    *time.Time `json:"resolvedAt"`
-	CreatedAt     time.Time  `json:"createdAt"`
 }
 
 func (s DashboardStore) AdminSummary(ctx context.Context, now time.Time) (AdminSummary, error) {
@@ -48,7 +37,7 @@ func (s DashboardStore) AdminSummary(ctx context.Context, now time.Time) (AdminS
 	if err != nil {
 		return AdminSummary{}, err
 	}
-	activeSOS, err := dashboardSOSAlerts(ctx, tx)
+	activeSOS, err := listActiveSOS(ctx, tx)
 	if err != nil {
 		return AdminSummary{}, err
 	}
@@ -93,25 +82,4 @@ func dashboardQueueCounts(ctx context.Context, tx *sql.Tx) (reviews, vetting int
 		  (SELECT count(*) FROM tasks WHERE status = $2)
 	`, task.StatusPendingReview, task.StatusPendingVetting).Scan(&reviews, &vetting)
 	return reviews, vetting, err
-}
-
-func dashboardSOSAlerts(ctx context.Context, tx *sql.Tx) ([]DashboardSOS, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, volunteer_id, volunteer_name, latitude, longitude, status, resolved_at, created_at
-		FROM sos_alerts WHERE status = 'active' ORDER BY created_at DESC, id
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	alerts := make([]DashboardSOS, 0)
-	for rows.Next() {
-		var alert DashboardSOS
-		if err := rows.Scan(&alert.ID, &alert.VolunteerID, &alert.VolunteerName, &alert.Latitude,
-			&alert.Longitude, &alert.Status, &alert.ResolvedAt, &alert.CreatedAt); err != nil {
-			return nil, err
-		}
-		alerts = append(alerts, alert)
-	}
-	return alerts, rows.Err()
 }
