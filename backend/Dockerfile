@@ -9,7 +9,7 @@ COPY backend/internal ./internal
 COPY backend/bootstrap.go ./
 COPY backend/migrations ./migrations
 COPY backend/data/db.json ./data/db.json
-RUN CGO_ENABLED=0 go build -trimpath -o /out/helphive ./cmd/helphive
+RUN CGO_ENABLED=1 go build -trimpath -o /out/helphive ./cmd/helphive
 
 FROM debian:bookworm-slim
 

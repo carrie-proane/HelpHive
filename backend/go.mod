@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/uber/h3-go/v4 v4.3.0
 	golang.org/x/crypto v0.61.0
 )
 
