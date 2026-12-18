@@ -28,9 +28,21 @@ func (s IntakeStore) CreateManualNeed(ctx context.Context, reporterID, descripti
 	}
 	defer tx.Rollback()
 
-	location, err := seedLocationExpression(ctx, tx, "tasks", 17)
-	if err != nil {
+	if err := insertIntakeTask(ctx, tx, reporterID, "manual", need); err != nil {
 		return task.Need{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return task.Need{}, err
+	}
+	return need.Need, nil
+}
+
+// insertIntakeTask lets manual and conversational intake share the same task
+// schema, including support for both JSONB and PostGIS locations.
+func insertIntakeTask(ctx context.Context, tx *sql.Tx, reporterID, source string, need task.ManualNeed) error {
+	location, err := seedLocationExpression(ctx, tx, "tasks", 18)
+	if err != nil {
+		return err
 	}
 	query := fmt.Sprintf(`
 		INSERT INTO tasks (
@@ -39,23 +51,20 @@ func (s IntakeStore) CreateManualNeed(ctx context.Context, reporterID, descripti
 			context_tags, minimum_medical_training, category, time_windows, people_served,
 			location, status, reported_at, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, 'manual', $7,
-			$8, $9, $10, $11, $12, $13, $14, $15, $16, %s, $18, now(), now(), now()
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12, $13, $14, $15, $16, $17, %s, $19, now(), now(), now()
 		)
 	`, location)
 	_, err = tx.ExecContext(ctx, query, need.ID, reporterID, need.Title, need.Type, need.Severity,
-		need.Description, need.LocationName, need.RequiredSkills, need.ComplementarySkills,
+		need.Description, source, need.LocationName, need.RequiredSkills, need.ComplementarySkills,
 		need.PreferredLanguages, need.PreferredCommunicationStyles, need.ContextTags,
 		need.MinimumMedicalTraining, need.Category, need.TimeWindows, need.PeopleServed,
 		seedPoint(&need.Coordinates.Latitude, &need.Coordinates.Longitude), need.Status,
 	)
 	if err != nil {
-		return task.Need{}, fmt.Errorf("insert manual need: %w", err)
+		return fmt.Errorf("insert %s need: %w", source, err)
 	}
-	if err := tx.Commit(); err != nil {
-		return task.Need{}, err
-	}
-	return need.Need, nil
+	return nil
 }
 
 func (s IntakeStore) VettingQueue(ctx context.Context) ([]task.VettingItem, error) {
