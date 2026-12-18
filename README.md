@@ -25,6 +25,8 @@ HOST=127.0.0.1 PORT=8081 go run ./cmd/helphive
 
 Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initialize a PostgreSQL database, `JWT_SECRET` with a key of at least 32 bytes to enable sign-in, and `SEED_DEMO_DATA=true` if you want demo accounts. CSR PDF export requires Chromium or Google Chrome on your PATH, or the executable path in `HELPHIVE_CHROME_BIN`. Docker includes Chromium and its fonts. See the [environment template](.env.example) for example settings.
 
+Survey OCR requires Tesseract with English, Hindi and Marathi language data (included in Docker). For local Tesseract installations you can point `TESSDATA_PREFIX` at the existing trained-data directory. Set `GEMINI_API_KEY` to enable Gemini image extraction and voice transcription. The model names and OCR thresholds can be configured in the environment template. Survey OCR also works with Tesseract alone.
+
 ## Migration status
 
 The Go backend serves public files, health and readiness probes, and account workflows. It initializes the database and can load demo fixtures. Visitors can sign up as volunteers, NGO workers, or corporate partners. Signed-in users can edit their profiles and view the leaderboard. Administrators can look up user trust scores.
@@ -43,7 +45,9 @@ Volunteers can raise SOS alerts, and NGO workers and administrators can view and
 
 Corporate partners and administrators can view company contributions, funded task receipts, impact indicators and monthly activity, filtered by date range and NGO. Go builds the PDF report from the same data using an HTML template and Chromium. Reports are stored in PostgreSQL and require authorized access to download. NGO filtering applies to funded tasks, since contribution records are company-wide.
 
-Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, survey OCR, and audio and WhatsApp intake are still being migrated.
+NGO workers and administrators can submit up to ten survey images per batch or one voice recording (20 MB per file). Go combines Tesseract and optional Gemini image extraction, and uses Gemini for audio transcription. Low-confidence and partially unreadable batches enter the review queue. High-impact clear reports enter coordinator vetting. Tasks, review records and uploaded evidence are saved together in PostgreSQL. Evidence downloads require the reporter's or an administrator's session.
+
+Task-triggered dispatch, WebSocket notifications, route-engine and Redis integration, and WhatsApp intake are still being migrated.
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
