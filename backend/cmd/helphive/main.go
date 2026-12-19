@@ -13,6 +13,7 @@ import (
 
 	"github.com/carrie-proane/HelpHive/backend/internal/account"
 	"github.com/carrie-proane/HelpHive/backend/internal/config"
+	"github.com/carrie-proane/HelpHive/backend/internal/dispatch"
 	"github.com/carrie-proane/HelpHive/backend/internal/httpapi"
 	"github.com/carrie-proane/HelpHive/backend/internal/postgres"
 )
@@ -65,14 +66,23 @@ func serve(server *http.Server, pool *sql.DB, seedDemo bool) error {
 	}
 
 	if pool != nil {
-		setupDone := make(chan struct{})
+		workerDone := make(chan struct{})
 		go func() {
-			defer close(setupDone)
+			defer close(workerDone)
 			setupDatabase(ctx, pool, seedDemo)
+			if ctx.Err() != nil {
+				return
+			}
+			settings, err := dispatch.LoadConfig()
+			if err != nil {
+				log.Printf("Automatic task dispatch configuration is invalid: %v", err)
+				return
+			}
+			postgres.NewTaskStore(pool).RunTaskDispatchQueue(ctx, settings)
 		}()
 		defer func() {
 			stop()
-			<-setupDone
+			<-workerDone
 		}()
 	}
 
