@@ -36,7 +36,7 @@ func (s TaskStore) Nearby(ctx context.Context, actor account.User, target string
 	if candidate.Coordinates == nil || geo.ValidateCoordinates(*candidate.Coordinates, "volunteer.location") != nil {
 		return nil, dispatch.ErrLocationRequired
 	}
-	ids, err := redisDispatchTasks(ctx, tx, options, *candidate.Coordinates)
+	ids, err := redisDispatchMembers(ctx, tx, options, *candidate.Coordinates, false)
 	if err != nil {
 		return nil, err
 	}
@@ -86,9 +86,9 @@ func (s TaskStore) Nearby(ctx context.Context, actor account.User, target string
 	slices.SortStableFunc(matches, compare)
 	routes := make([]dispatch.RouteCandidate, 0, len(matches))
 	for i := range matches {
-		routes = append(routes, dispatch.RouteCandidate{Destination: *matches[i].work.Coordinates, Match: &matches[i].match})
+		routes = append(routes, dispatch.RouteCandidate{Origin: *candidate.Coordinates, Destination: *matches[i].work.Coordinates, Match: &matches[i].match})
 	}
-	dispatch.RefineRoutes(ctx, options.Config, *candidate.Coordinates, routes)
+	dispatch.RefineRoutes(ctx, options.Config, routes)
 	for i := range matches {
 		if matches[i].match.RouteProvider != "haversine_fallback" {
 			matches[i].distance = float64(matches[i].match.RouteDistanceMeters)
@@ -111,7 +111,7 @@ func (s TaskStore) Nearby(ctx context.Context, actor account.User, target string
 // Build a Redis index from the same repeatable-read snapshot used to load work.
 // This keeps new tasks and availability changes visible even after Redis fails
 // or another application instance updates the database.
-func redisDispatchTasks(ctx context.Context, tx *sql.Tx, options dispatch.SearchOptions, origin geo.Coordinates) ([]string, error) {
+func redisDispatchMembers(ctx context.Context, tx *sql.Tx, options dispatch.SearchOptions, origin geo.Coordinates, searchVolunteers bool) ([]string, error) {
 	if !options.Config.UseRedis {
 		return nil, nil
 	}
@@ -159,5 +159,5 @@ func redisDispatchTasks(ctx context.Context, tx *sql.Tx, options dispatch.Search
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return dispatch.SearchRedis(ctx, options.Config, volunteers, tasks, false, origin, options.RadiusMeters), nil
+	return dispatch.SearchRedis(ctx, options.Config, volunteers, tasks, searchVolunteers, origin, options.RadiusMeters), nil
 }

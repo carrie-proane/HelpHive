@@ -58,7 +58,7 @@ func (s TaskStore) rankAutomaticTasks(ctx context.Context, profileID string, opt
 	}
 	candidate := roster[index]
 	candidate.Coordinates = point
-	ids, err := redisDispatchTasks(ctx, tx, options, *point)
+	ids, err := redisDispatchMembers(ctx, tx, options, *point, false)
 	if err != nil {
 		return task.Candidate{}, nil, err
 	}
@@ -95,9 +95,9 @@ func (s TaskStore) rankAutomaticTasks(ctx context.Context, profileID string, opt
 	slices.SortStableFunc(ranked, compare)
 	routes := make([]dispatch.RouteCandidate, 0, len(ranked))
 	for i := range ranked {
-		routes = append(routes, dispatch.RouteCandidate{Destination: *ranked[i].work.Coordinates, Match: &ranked[i].match})
+		routes = append(routes, dispatch.RouteCandidate{Origin: *point, Destination: *ranked[i].work.Coordinates, Match: &ranked[i].match})
 	}
-	dispatch.RefineRoutes(ctx, options.Config, *point, routes)
+	dispatch.RefineRoutes(ctx, options.Config, routes)
 	for i := range ranked {
 		ranked[i].score = dispatch.OfferScore(ranked[i].work, trust, ranked[i].match)
 	}
@@ -129,6 +129,15 @@ func (s TaskStore) reserveDispatchOffer(ctx context.Context, entry rankedTask, c
 		return nil, false, err
 	}
 	previousPoint := candidate.Coordinates
+	roster, err := listTaskCandidates(ctx, tx)
+	if err != nil {
+		return nil, false, err
+	}
+	position := slices.IndexFunc(roster, func(current task.Candidate) bool { return current.ProfileID == candidate.ProfileID })
+	if position < 0 {
+		return nil, false, nil
+	}
+	candidate = roster[position]
 	candidate.Coordinates = point
 	match, score, eligible := dispatch.ScoreOffer(work, candidate, trust, options)
 	if !eligible {
@@ -136,7 +145,7 @@ func (s TaskStore) reserveDispatchOffer(ctx context.Context, entry rankedTask, c
 	}
 	// Reuse the external route only if both endpoints still match the ranked
 	// snapshot. Never hold assignment locks while contacting a routing service.
-	if *previousPoint == *point && *entry.work.Coordinates == *work.Coordinates {
+	if previousPoint != nil && *previousPoint == *point && *entry.work.Coordinates == *work.Coordinates {
 		match.RouteProvider = entry.match.RouteProvider
 		match.RouteDistanceMeters = entry.match.RouteDistanceMeters
 		match.RouteTimeSeconds = entry.match.RouteTimeSeconds

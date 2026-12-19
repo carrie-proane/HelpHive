@@ -21,6 +21,7 @@ type SearchOptions struct {
 }
 
 type RouteCandidate struct {
+	Origin      geo.Coordinates
 	Destination geo.Coordinates
 	Match       *NearbyMatch
 }
@@ -28,14 +29,14 @@ type RouteCandidate struct {
 // RefineRoutes replaces estimates for the highest-ranked candidates in parallel.
 // Callers supply fallback matches in priority order so failed or disabled
 // routing leaves a complete, usable list.
-func RefineRoutes(ctx context.Context, config Config, origin geo.Coordinates, candidates []RouteCandidate) {
+func RefineRoutes(ctx context.Context, config Config, candidates []RouteCandidate) {
 	if !config.RemoteRouting || config.RoutingEngineURL == "" || config.RouteTimeout <= 0 || config.MaxRouteCandidates <= 0 {
 		return
 	}
 	var pending sync.WaitGroup
 	for _, candidate := range candidates[:min(len(candidates), config.MaxRouteCandidates)] {
 		pending.Go(func() {
-			*candidate.Match = refineRoute(ctx, config, origin, candidate.Destination, *candidate.Match)
+			*candidate.Match = refineRoute(ctx, config, candidate.Origin, candidate.Destination, *candidate.Match)
 		})
 	}
 	pending.Wait()
