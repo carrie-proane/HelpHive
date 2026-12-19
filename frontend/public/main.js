@@ -4601,9 +4601,11 @@ function initDispatchSystem(currentUser) {
       toggle.disabled = !mode || savingMode;
     }
     for (const hint of hints) {
-      hint.textContent = automatic
-        ? "Receive nearby task offers when you’re available."
-        : "Choose an open task from the nearby list.";
+      hint.textContent = !mode
+        ? "Loading your dispatch preference…"
+        : automatic
+          ? "Receive nearby task offers when you’re available."
+          : "Choose an open task from the nearby list.";
     }
   }
 
