@@ -13,6 +13,8 @@ docker compose up --build
 
 Open [HelpHive on localhost](http://localhost:3000). [Health](http://localhost:3000/api/health) checks the HTTP process. Wait for [readiness](http://localhost:3000/api/ready) to report `schemaReady: true` before trying sign-in.
 
+The Go server serves the frontend and API from the same origin, so the same build works on localhost and on a deployed host. A separate static hosting deployment needs a reverse proxy for the API and WebSocket paths.
+
 Startup creates the schema on a fresh database. Compose enables demo seeding by default, and seeding skips databases that already have users. Sign in with `volunteer@helphive.org` and demo password `kindred123`. Set `SEED_DEMO_DATA=false` before starting with a new volume to skip the fixtures. Compose reads settings from the shell or the root `.env` file.
 
 ### Run without Docker
@@ -27,7 +29,7 @@ Open [the Go preview](http://127.0.0.1:8081). Export `DATABASE_URL` to initializ
 
 Survey OCR requires Tesseract with English, Hindi and Marathi language data (included in Docker). For local Tesseract installations you can point `TESSDATA_PREFIX` at the existing trained-data directory. Set `GEMINI_API_KEY` to enable Gemini image extraction and voice transcription. The model names and OCR thresholds can be configured in the environment template. Survey OCR also works with Tesseract alone.
 
-## Migration status
+## Features
 
 The Go backend serves public files, health and readiness probes, and account workflows. It initializes the database and can load demo fixtures. Visitors can sign up as volunteers, NGO workers, or corporate partners. Signed-in users can edit their profiles and view the leaderboard. Administrators can look up user trust scores.
 
@@ -49,7 +51,7 @@ NGO workers and administrators can submit up to ten survey images per batch or o
 
 WhatsApp intake accepts locality names or location pins, collects the need type and severity, and creates a task for the NGO desk. High-impact reports enter coordinator vetting. Conversation state, message history and task creation share a database transaction, and repeat deliveries of the same message ID reuse the original reply.
 
-All 44 original API routes are implemented in Go, including the dispatch routing, Redis, task-triggered offers and WebSocket notification integrations. Full application end-to-end validation is the remaining migration step.
+The Go backend implements all 44 original API routes and their 10 compatibility aliases, plus readiness, protected downloads and WebSocket notifications. The original Node.js backend is preserved in the separate backup branch.
 
 ### Dispatch integration setup
 
@@ -69,7 +71,7 @@ For local development without a Twilio account, start with `TWILIO_ALLOW_UNSIGNE
 
 The baseline in `backend/migrations/` contains the schema produced by the earlier Node setup. Go applies the baseline and subsequent migrations in order and records the applied filenames in `schema_migrations`.
 
-The `orginal/node-backend` branch preserves the Express implementation as a reference for porting and comparing workflows. The Go branch retains the database migrations, demo seed data, OCR language data, and browser JavaScript.
+The `original/node-backend` branch on GitHub preserves the Express implementation as a reference. The local backup branch may be named `orginal/node-backend`. The Go backend retains the database migrations, demo seed data and OCR language data, and the frontend uses browser JavaScript.
 
 ## Repository layout
 
@@ -88,4 +90,23 @@ docker-compose.yml
 
 ## Checks
 
-Run `go test ./...` and `go vet ./...` from the backend directory. Run `docker compose config --quiet` from the repository root to validate the Compose configuration.
+Run `go test ./...` and `go vet ./...` from the backend directory. Run `docker compose config --quiet` and `node --check frontend/public/main.js` from the repository root. Node is only needed for the optional JavaScript syntax check.
+
+The Go test suite includes a route contract test covering all 54 original URL patterns. To exercise the live API, start a separate, freshly seeded Docker Compose instance and run from `backend/`.
+
+```sh
+HELPHIVE_E2E_URL=http://127.0.0.1:3000 go test -v ./internal/httpapi -run '^TestMigrationE2E$' -count=1
+```
+
+The live suite creates test accounts, tasks, assignments and reports. Use an isolated database. It exercises authentication, role permissions, moderation, task completion, SOS alerts, automatic dispatch, WebSocket delivery, OCR, protected evidence and CSR PDF export.
+
+For the optional voice and WhatsApp checks without paid provider credentials, start the isolated stack with `TWILIO_ALLOW_UNSIGNED=true`, `GEMINI_API_KEY=local-test`, `GEMINI_API_BASE_URL=http://127.0.0.1:58095`, `DISPATCH_REMOTE_ROUTING=true` and `ROUTING_ENGINE_URL=http://127.0.0.1:58095`. Build the test-only provider simulator from `backend/` and run it inside that backend container.
+
+```sh
+CGO_ENABLED=0 GOOS=linux go build -o /tmp/helphive-test-provider ./internal/httpapi/testdata/provider
+docker compose cp /tmp/helphive-test-provider backend:/tmp/helphive-test-provider
+docker compose exec -d backend /tmp/helphive-test-provider
+HELPHIVE_E2E_URL=http://127.0.0.1:3000 HELPHIVE_E2E_PROVIDERS=true go test -v ./internal/httpapi -run '^TestMigrationE2E$' -count=1
+```
+
+The simulator supplies deterministic road estimates and media extraction results. The suite uses real PostgreSQL, Redis, Tesseract and Chromium. Production Gemini, Twilio and third-party routing services require their own configured credentials or endpoints.
