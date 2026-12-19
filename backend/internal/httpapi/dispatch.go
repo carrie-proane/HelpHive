@@ -48,6 +48,15 @@ func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.
 	notifications := dispatchNotifications(store, sessions)
 	mux.HandleFunc("GET /api/volunteers/{id}/notifications", notifications)
 	mux.HandleFunc("GET /volunteers/{id}/notifications", notifications)
+	if pool == nil {
+		sessions = nil
+	}
+	socket := dispatchWebSocket(store, sessions, config, configErr)
+	mux.HandleFunc("GET /dispatch/ws", socket)
+	if config.WebSocketPath != "/dispatch/ws" && config.WebSocketPath != "/" && strings.HasPrefix(config.WebSocketPath, "/") &&
+		config.WebSocketPath != "/dispatch/spatial-index" && !strings.ContainsAny(config.WebSocketPath, "{}?# \t\r\n") {
+		mux.HandleFunc("GET "+config.WebSocketPath, socket)
+	}
 	registerDispatchAdminRoutes(mux, pool, sessions, config, configErr)
 }
 
