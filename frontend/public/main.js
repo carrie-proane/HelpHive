@@ -4701,6 +4701,77 @@ async function watchDispatchOffers(path, signal, onEvent) {
     if (!token) {
       return;
     }
+    const connected = await watchDispatchSocket(token, signal, onEvent);
+    if (signal.aborted) {
+      return;
+    }
+    if (!connected) {
+      // Some proxies do not forward WebSocket upgrades. The HTTP stream
+      // replays the same persisted offer in that environment.
+      return watchDispatchEventStream(path, signal, onEvent);
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2000));
+  }
+}
+
+function watchDispatchSocket(token, signal, onEvent) {
+  if (!window.WebSocket || signal.aborted) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const url = new URL(`${API_URL}/dispatch/ws`, window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    let socket;
+    try {
+      socket = new WebSocket(url, ["helphive.dispatch.v1", `jwt.${token}`]);
+    } catch {
+      resolve(false);
+      return;
+    }
+    let ready = false;
+    let finished = false;
+    const timeout = window.setTimeout(finish, 5000);
+    function finish() {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      window.clearTimeout(timeout);
+      signal.removeEventListener("abort", finish);
+      if (socket.readyState < WebSocket.CLOSING) {
+        socket.close();
+      }
+      resolve(ready);
+    }
+    signal.addEventListener("abort", finish, { once: true });
+    socket.addEventListener("message", ({ data }) => {
+      try {
+        const event = JSON.parse(data);
+        if (event.type === "ready") {
+          ready = true;
+          window.clearTimeout(timeout);
+          onEvent("ready", event);
+        } else if (ready) {
+          onEvent("dispatch", event);
+        }
+      } catch (error) {
+        console.warn("Invalid dispatch notification.", error);
+      }
+    });
+    socket.addEventListener("close", finish, { once: true });
+    socket.addEventListener("error", finish, { once: true });
+    if (signal.aborted) {
+      finish();
+    }
+  });
+}
+
+async function watchDispatchEventStream(path, signal, onEvent) {
+  while (!signal.aborted) {
+    const token = getToken();
+    if (!token) {
+      return;
+    }
     try {
       const response = await fetch(`${API_URL}${path}`, {
         headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
