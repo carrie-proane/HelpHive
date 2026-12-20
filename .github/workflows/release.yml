@@ -1,0 +1,36 @@
+name: Publish release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Build prebuilt release bundle
+        run: bash scripts/package-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/HelpHive-$GITHUB_REF_NAME-linux-amd64.tar.gz" \
+            --verify-tag --title "HelpHive $GITHUB_REF_NAME" \
+            --notes-file release/README.md
+
+      - name: Publish container image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/carrie-proane/helphive:$GITHUB_REF_NAME"
