@@ -15,29 +15,37 @@ HelpHive helps NGOs, volunteers and CSR partners coordinate responses to local c
 
 ## Run locally
 
+HelpHive runs in Docker containers on **Windows, macOS and Linux**.
+
+| Host platform | Setup |
+| --- | --- |
+| Windows | [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) in Linux-container mode. Use PowerShell or WSL 2 with Docker integration. |
+| macOS | [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/). Apple Silicon can use amd64 emulation for the prebuilt release. |
+| Linux | [Docker Engine or Docker Desktop](https://docs.docker.com/desktop/setup/install/linux/) with Docker Compose. |
+
 ### Prebuilt release
 
-Download `HelpHive-v1.0.0-linux-amd64.tar.gz` from the [GitHub Releases page](https://github.com/carrie-proane/HelpHive/releases/tag/v1.0.0). The archive contains the prebuilt Go backend image and Docker Compose configuration for x86-64 Docker hosts.
+Download and extract `HelpHive-v1.0.0-linux-amd64.tar.gz` from the [GitHub Releases page](https://github.com/carrie-proane/HelpHive/releases/tag/v1.0.0). The filename identifies the prebuilt container image's architecture. The same archive can be used with Docker on Windows, Intel macOS and x86-64 Linux. Apple Silicon hosts require amd64 emulation for this release.
 
-With Docker Compose, Make and OpenSSL installed, extract the archive and start HelpHive.
+Open a terminal in the extracted folder. On Linux or Windows using WSL 2, install Make and OpenSSL and run:
 
 ```sh
-tar -xzf HelpHive-v1.0.0-linux-amd64.tar.gz
-cd HelpHive-v1.0.0-linux-amd64
 make start
 ```
 
-The first startup loads the backend image and downloads PostgreSQL and Redis. It also initializes the database and creates the local signing key.
+On Windows PowerShell or macOS, follow the [platform-specific release instructions](https://github.com/carrie-proane/HelpHive/releases/tag/v1.0.0), or use the [direct Docker Compose steps](#docker-compose-without-make) below.
+
+The first startup loads the backend image, downloads PostgreSQL and Redis, and initializes the database. The release has been tested on Linux x86-64. Windows and macOS compatibility relies on Docker Desktop and has not been independently tested.
 
 ### Run from source
 
-From the repository root, run:
+Clone the repository and start Docker. From the repository root on Linux or WSL 2, run:
 
 ```sh
 make start
 ```
 
-The Makefile prepares `.env` if needed, builds the Go backend and starts the services in the background. See the [environment template](.env.example) for optional configuration.
+The Makefile prepares `.env` if needed, builds the Go backend and starts the services in the background. Windows PowerShell and macOS users can also use the direct Compose commands below. See the [environment template](.env.example) for optional configuration.
 
 | Command | Purpose |
 | --- | --- |
@@ -47,6 +55,30 @@ The Makefile prepares `.env` if needed, builds the Go backend and starts the ser
 | `make restart` | Restart the running containers |
 | `make logs` | Follow application logs |
 | `make test` | Run the Go test suite from source |
+
+### Docker Compose without Make
+
+From the extracted release folder or source repository, copy `.env.example` to `.env` if it does not exist. Generate a random signing key and save it as `JWT_SECRET` in `.env`.
+
+- On macOS or Linux, run `openssl rand -hex 32`.
+- On Windows, use the PowerShell key-generation steps in the [release notes](https://github.com/carrie-proane/HelpHive/releases/tag/v1.0.0).
+
+For the prebuilt release, load the included image and start the containers:
+
+```sh
+docker image load -i helphive-image.tar.gz
+docker compose up -d
+```
+
+For a source checkout, build the image and start the containers:
+
+```sh
+docker compose up -d --build
+```
+
+On Apple Silicon, use `DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose up -d` for the prebuilt release, or follow the same platform setting with `--build` for a source checkout.
+
+Use `docker compose logs -f`, `docker compose restart` and `docker compose down` from any supported host to view logs, restart or stop the services.
 
 ### Access the application
 
