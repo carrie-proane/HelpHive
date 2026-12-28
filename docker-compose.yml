@@ -31,8 +31,10 @@
         dockerfile: ./backend/Dockerfile
       ports:
         - "3000:8080"
+        - "127.0.0.1:${METRICS_PORT:-9090}:9090"
       environment:
         DATABASE_URL: postgres://postgres:postgres@postgres:5432/kindredpune?sslmode=disable
+        METRICS_ADDR: ":9090"
         JWT_SECRET: ${JWT_SECRET:-}
         SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
         REDIS_URL: ${REDIS_URL:-redis://redis:6379}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
@@ -52,9 +54,24 @@ func run() error {
 
 	runtime := dispatch.OpenRuntime()
 	defer runtime.Close()
+	var metrics httpapi.Metrics
+	if addr := os.Getenv("METRICS_ADDR"); addr != "" {
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		monitor := &http.Server{Handler: metrics.Handler(pool, runtime), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+		defer monitor.Close()
+		go func() {
+			if err := monitor.Serve(listener); err != nil && err != http.ErrServerClosed {
+				slog.Error("metrics listener stopped", "error", err)
+			}
+		}()
+	}
 	server := &http.Server{
 		Addr:              config.HTTPAddress(),
-		Handler:           httpapi.NewRouter(public, pool, sessions, runtime),
+		IdleTimeout:       90 * time.Second,
+		Handler:           metrics.Observe(httpapi.NewRouter(public, pool, sessions, runtime)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	return serve(server, pool, runtime, os.Getenv("SEED_DEMO_DATA") == "true")
