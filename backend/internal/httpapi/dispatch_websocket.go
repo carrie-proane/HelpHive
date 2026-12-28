@@ -18,7 +18,7 @@ import (
 
 const dispatchSocketProtocol = "helphive.dispatch.v1"
 
-func dispatchWebSocket(store postgres.TaskStore, sessions *account.Sessions, config dispatch.Config, configErr error) http.HandlerFunc {
+func dispatchWebSocket(store postgres.TaskStore, sessions *account.Sessions, config dispatch.Config, configErr error, polls *offerPoller) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if sessions == nil || configErr != nil {
 			writeAccountError(w, http.StatusServiceUnavailable, "Dispatch is unavailable.")
@@ -73,7 +73,7 @@ func dispatchWebSocket(store postgres.TaskStore, sessions *account.Sessions, con
 		}
 		defer conn.CloseNow()
 		conn.SetReadLimit(64 << 10)
-		serveDispatchSocket(conn, shutdown, store, config, user, id, mode, offer)
+		serveDispatchSocket(conn, shutdown, store, config, user, id, mode, offer, polls)
 	}
 }
 
@@ -93,7 +93,7 @@ func dispatchSocketToken(r *http.Request) string {
 	return dispatchStreamToken(r)
 }
 
-func serveDispatchSocket(conn *websocket.Conn, shutdown <-chan struct{}, store postgres.TaskStore, config dispatch.Config, user account.User, id, mode string, offer *dispatch.Offer) {
+func serveDispatchSocket(conn *websocket.Conn, shutdown <-chan struct{}, store postgres.TaskStore, config dispatch.Config, user account.User, id, mode string, offer *dispatch.Offer, polls *offerPoller) {
 	// A hijacked connection has its own lifetime. Reconnect periodically to
 	// revalidate the session, and close promptly during application shutdown.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -167,7 +167,7 @@ func serveDispatchSocket(conn *websocket.Conn, shutdown <-chan struct{}, store p
 			if id == "" {
 				continue
 			}
-			pending, err := fetchDispatchOffer(ctx, store, id)
+			pending, err := polls.fetch(ctx, id)
 			if err != nil {
 				return
 			}

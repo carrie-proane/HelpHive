@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/carrie-proane/HelpHive/backend/internal/account"
@@ -22,7 +23,7 @@ func WithDispatchShutdown(ctx context.Context, shutdown <-chan struct{}) context
 	return context.WithValue(ctx, dispatchShutdownKey{}, shutdown)
 }
 
-func dispatchNotifications(store postgres.TaskStore, sessions *account.Sessions) http.HandlerFunc {
+func dispatchNotifications(store postgres.TaskStore, sessions *account.Sessions, polls *offerPoller) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if sessions == nil {
 			writeAccountError(w, http.StatusServiceUnavailable, "Dispatch is unavailable.")
@@ -62,7 +63,7 @@ func dispatchNotifications(store postgres.TaskStore, sessions *account.Sessions)
 			return
 		}
 		cancel()
-		streamDispatchOffers(w, r.Context(), store, id, mode, offer)
+		streamDispatchOffers(w, r.Context(), polls, id, mode, offer)
 	}
 }
 
@@ -79,7 +80,7 @@ func dispatchStreamToken(r *http.Request) string {
 	return ""
 }
 
-func streamDispatchOffers(w http.ResponseWriter, ctx context.Context, store postgres.TaskStore, id, mode string, offer *dispatch.Offer) {
+func streamDispatchOffers(w http.ResponseWriter, ctx context.Context, polls *offerPoller, id, mode string, offer *dispatch.Offer) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -122,7 +123,7 @@ func streamDispatchOffers(w http.ResponseWriter, ctx context.Context, store post
 				return
 			}
 		case <-poll.C:
-			pending, err := fetchDispatchOffer(ctx, store, id)
+			pending, err := polls.fetch(ctx, id)
 			if err != nil {
 				return
 			}
@@ -145,10 +146,44 @@ func streamDispatchOffers(w http.ResponseWriter, ctx context.Context, store post
 	}
 }
 
-func fetchDispatchOffer(ctx context.Context, store postgres.TaskStore, id string) (*dispatch.Offer, error) {
-	query, cancel := context.WithTimeout(ctx, 3*time.Second)
+// Only share periodic reads. Initial connections and reservation decisions
+// always read fresh state. Entries expire well before the next poll.
+type offerPoller struct {
+	lookup func(context.Context, string) (*dispatch.Offer, error)
+	recent sync.Map
+}
+
+type offerRead struct {
+	done  chan struct{}
+	offer *dispatch.Offer
+	err   error
+}
+
+func (p *offerPoller) fetch(ctx context.Context, id string) (*dispatch.Offer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	read := &offerRead{done: make(chan struct{})}
+	if value, loaded := p.recent.LoadOrStore(id, read); loaded {
+		other := value.(*offerRead)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-other.done:
+			return other.offer, other.err
+		}
+	}
+	// One tab disconnecting must not cancel another tab's pending read.
+	query, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	return store.PendingDispatchOffer(query, id)
+	read.offer, read.err = p.lookup(query, id)
+	close(read.done)
+	if read.err != nil {
+		p.recent.Delete(id)
+	} else {
+		time.AfterFunc(250*time.Millisecond, func() { p.recent.Delete(id) })
+	}
+	return read.offer, read.err
 }
 
 func writeDispatchEvent(w http.ResponseWriter, controller *http.ResponseController, name string, body any) error {
