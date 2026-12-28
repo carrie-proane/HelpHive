@@ -150,19 +150,19 @@ type TaskPayload struct {
 
 type Roster struct {
 	candidates []Candidate
-	byProfile  map[string]Candidate
-	byUser     map[string]Candidate
+	byProfile  map[string]int
+	byUser     map[string]int
 }
 
 func NewRoster(candidates []Candidate) Roster {
 	roster := Roster{
 		candidates: candidates,
-		byProfile:  make(map[string]Candidate, len(candidates)),
-		byUser:     make(map[string]Candidate, len(candidates)),
+		byProfile:  make(map[string]int, len(candidates)),
+		byUser:     make(map[string]int, len(candidates)),
 	}
-	for _, candidate := range candidates {
-		roster.byProfile[candidate.ProfileID] = candidate
-		roster.byUser[candidate.ID] = candidate
+	for i := range candidates {
+		roster.byProfile[candidates[i].ProfileID] = i
+		roster.byUser[candidates[i].ID] = i
 	}
 	return roster
 }
@@ -193,8 +193,9 @@ func (r Roster) Payload(work Work, viewerID string) TaskPayload {
 		if !assignment.InProgress() && assignment.Status != AssignmentCompleted {
 			continue
 		}
-		member, found := r.byProfile[assignment.VolunteerID]
-		if found && !slices.Contains(result.AssignedVolunteerIDs, member.ProfileID) {
+		index, found := r.byProfile[assignment.VolunteerID]
+		if found && !slices.Contains(result.AssignedVolunteerIDs, assignment.VolunteerID) {
+			member := r.candidates[index]
 			team = append(team, member)
 			result.AssignedVolunteerIDs = append(result.AssignedVolunteerIDs, member.ProfileID)
 			result.AssignedUsers = append(result.AssignedUsers, member.Person)
@@ -206,7 +207,8 @@ func (r Roster) Payload(work Work, viewerID string) TaskPayload {
 	case work.OpenForWork() && (work.IsAssigned || len(team) != 0):
 		result.Status = StatusInProgress
 	}
-	if viewer, found := r.byUser[viewerID]; found {
+	if index, found := r.byUser[viewerID]; found {
+		viewer := r.candidates[index]
 		result.DistanceKM = roundedTaskDistance(work.Coordinates, viewer.Coordinates)
 		if viewer.Role == "volunteer" {
 			match := ComputeMatch(work, viewer, team)
@@ -220,24 +222,35 @@ func (r Roster) Payload(work Work, viewerID string) TaskPayload {
 }
 
 func (r Roster) buddies(work Work, team []Candidate, assignedIDs []string) ([]Person, []string) {
+	// Rank first, then format reasons only for the two displayed suggestions.
+	// Strict comparisons keep the original roster order when scores tie.
 	type ranked struct {
-		person Person
-		match  Match
+		index int
+		score float64
 	}
-	matches := make([]ranked, 0, len(r.candidates))
-	for _, candidate := range r.candidates {
-		if candidate.Role == "volunteer" && !slices.Contains(assignedIDs, candidate.ProfileID) {
-			matches = append(matches, ranked{candidate.Person, ComputeMatch(work, candidate, team)})
+	var best [2]ranked
+	count := 0
+	for i, candidate := range r.candidates {
+		if candidate.Role != "volunteer" || slices.Contains(assignedIDs, candidate.ProfileID) {
+			continue
 		}
+		entry := ranked{i, computeMatch(work, candidate, team, false).Score}
+		switch {
+		case count == 0 || entry.score > best[0].score:
+			best[1], best[0] = best[0], entry
+		case count == 1 || entry.score > best[1].score:
+			best[1] = entry
+		default:
+			continue
+		}
+		count = min(count+1, len(best))
 	}
-	slices.SortStableFunc(matches, func(a, b ranked) int {
-		return cmp.Compare(b.match.Score, a.match.Score)
-	})
-	people := make([]Person, 0, 2)
-	reasons := make([]string, 0)
-	for _, ranked := range matches[:min(2, len(matches))] {
-		people = append(people, ranked.person)
-		reasons = append(reasons, ranked.match.Reasons...)
+	people := make([]Person, 0, count)
+	var reasons []string
+	for _, entry := range best[:count] {
+		candidate := r.candidates[entry.index]
+		people = append(people, candidate.Person)
+		reasons = append(reasons, ComputeMatch(work, candidate, team).Reasons...)
 	}
 	return people, values.UniqueValues(reasons...)
 }

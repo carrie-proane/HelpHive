@@ -21,6 +21,10 @@ type Match struct {
 // ComputeMatch scores the browser's task and buddy suggestions. Live dispatch
 // can layer route travel time on top of its own assignment workflow.
 func ComputeMatch(work Work, candidate Candidate, teammates []Candidate) Match {
+	return computeMatch(work, candidate, teammates, true)
+}
+
+func computeMatch(work Work, candidate Candidate, teammates []Candidate, explain bool) Match {
 	profile := work.Routing
 	skills := volunteer.SkillCorpus(candidate.Profile)
 	skillSet := tokens(skills)
@@ -76,15 +80,35 @@ func ComputeMatch(work Work, candidate Candidate, teammates []Candidate) Match {
 		float64(max(medicalRank-requiredRank, 0))*2.5 + severityBonus - distance*0.7 -
 		float64(max(requiredRank-medicalRank, 0))*4 - float64(len(verification.Missing))*1.35
 
+	if languageMatches != 0 && work.Type == "medical" {
+		score += float64(languageMatches) * 2.2
+	}
+	if styleFit {
+		score += 1.6
+	}
+	if styleComplement {
+		score += 1.2
+	}
+	if nearWard {
+		score += 1.5
+	}
+	if work.RequiresBuddy() && len(teammates) != 0 {
+		score += 2
+	}
+	if work.ReporterTrust < trust.LowTrustThreshold {
+		score -= 8
+	}
+	score = math.Round(score*100) / 100
+	if !explain {
+		return Match{Score: score}
+	}
+
 	reasons := make([]string, 0, 10)
 	if skillMatches != 0 {
 		reasons = append(reasons, fmt.Sprintf("%d required skills aligned", skillMatches))
 	}
 	if languageMatches != 0 {
 		reasons = append(reasons, fmt.Sprintf("%d language matches", languageMatches))
-		if work.Type == "medical" {
-			score += float64(languageMatches) * 2.2
-		}
 	}
 	if complementary != 0 {
 		reasons = append(reasons, "covers complementary field skills")
@@ -93,11 +117,9 @@ func ComputeMatch(work Work, candidate Candidate, teammates []Candidate) Match {
 		reasons = append(reasons, "fits the response context")
 	}
 	if styleFit {
-		score += 1.6
 		reasons = append(reasons, "communication style matches the task")
 	}
 	if styleComplement {
-		score += 1.2
 		reasons = append(reasons, "balances the field team communication mix")
 	}
 	if windowMatches != 0 {
@@ -107,21 +129,14 @@ func ComputeMatch(work Work, candidate Candidate, teammates []Candidate) Match {
 		reasons = append(reasons, "medical readiness meets the task threshold")
 	}
 	if nearWard {
-		score += 1.5
 		reasons = append(reasons, "based near the affected ward")
-	}
-	if work.RequiresBuddy() && len(teammates) != 0 {
-		score += 2
-	}
-	if work.ReporterTrust < trust.LowTrustThreshold {
-		score -= 8
 	}
 	if verification.Ready {
 		reasons = append(reasons, "safety checks ready")
 	} else {
 		reasons = append(reasons, "missing "+strings.Join(verification.Missing, ", "))
 	}
-	return Match{Score: math.Round(score*100) / 100, Reasons: reasons, DistanceKM: roundDistance(distanceKM)}
+	return Match{Score: score, Reasons: reasons, DistanceKM: roundDistance(distanceKM)}
 }
 
 func tokens(items []string) map[string]bool {
