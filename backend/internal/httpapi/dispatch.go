@@ -17,9 +17,9 @@ import (
 	"github.com/carrie-proane/HelpHive/backend/internal/task"
 )
 
-func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.Sessions) {
+func registerDispatchRoutes(mux *http.ServeMux, pool *sql.DB, sessions *account.Sessions, runtime dispatch.Runtime) {
 	store := postgres.NewTaskStore(pool)
-	config, configErr := dispatch.LoadConfig()
+	config, configErr := runtime.Config, runtime.Err
 	for _, route := range []struct {
 		method string
 		path   string

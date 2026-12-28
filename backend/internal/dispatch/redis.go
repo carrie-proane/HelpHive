@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/carrie-proane/HelpHive/backend/internal/geo"
@@ -14,6 +15,58 @@ import (
 type IndexedMember struct {
 	SpatialMember
 	Metadata string
+}
+
+type redisIndex struct {
+	*redis.Client
+	fallbacks atomic.Uint64
+}
+
+// Runtime shares one Redis connection pool between the worker and HTTP routes.
+// Keep configuration errors local to dispatch so other features remain usable.
+type Runtime struct {
+	Config Config
+	Err    error
+}
+
+func OpenRuntime() Runtime {
+	config, err := LoadConfig()
+	if err == nil && config.UseRedis && config.RedisConnectTimeout > 0 {
+		config.redisClient = newRedisClient(config)
+		if config.redisClient == nil {
+			config.UseRedis = false
+		}
+	}
+	return Runtime{Config: config, Err: err}
+}
+
+func (r Runtime) Close() error {
+	if r.Config.redisClient != nil {
+		return r.Config.redisClient.Close()
+	}
+	return nil
+}
+
+// RedisStats returns a snapshot without opening connections or pinging Redis.
+func (r Runtime) RedisStats() (*redis.PoolStats, uint64) {
+	if r.Config.redisClient == nil {
+		return nil, 0
+	}
+	return r.Config.redisClient.PoolStats(), r.Config.redisClient.fallbacks.Load()
+}
+
+func newRedisClient(config Config) *redisIndex {
+	options, err := redis.ParseURL(config.RedisURL)
+	if err != nil {
+		return nil
+	}
+	options.MaxRetries = -1
+	options.DialTimeout = config.RedisConnectTimeout
+	options.DialerRetries = 1
+	options.ReadTimeout = config.RedisConnectTimeout
+	options.WriteTimeout = config.RedisConnectTimeout
+	options.ContextTimeoutEnabled = true
+	return &redisIndex{Client: redis.NewClient(options)}
 }
 
 // SearchRedis refreshes both indexes and looks up nearby task or volunteer IDs
@@ -31,18 +84,15 @@ func SearchRedis(ctx context.Context, config Config, volunteers, tasks []Indexed
 		}
 		seen[key] = true
 	}
-	options, err := redis.ParseURL(config.RedisURL)
-	if err != nil {
-		return nil
+	client := config.redisClient
+	if client == nil {
+		// Direct callers may supply an independent Config.
+		client = newRedisClient(config)
+		if client == nil {
+			return nil
+		}
+		defer client.Close()
 	}
-	options.MaxRetries = -1
-	options.DialTimeout = config.RedisConnectTimeout
-	options.DialerRetries = 1
-	options.ReadTimeout = config.RedisConnectTimeout
-	options.WriteTimeout = config.RedisConnectTimeout
-	options.ContextTimeoutEnabled = true
-	client := redis.NewClient(options)
-	defer client.Close()
 	ctx, cancel := context.WithTimeout(ctx, config.RedisConnectTimeout)
 	defer cancel()
 
@@ -51,7 +101,7 @@ func SearchRedis(ctx context.Context, config Config, volunteers, tasks []Indexed
 		searchKey, members = config.GeoVolunteersKey, volunteers
 	}
 	var nearby *redis.StringSliceCmd
-	_, err = client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+	_, err := client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 		pipe.Del(ctx, keys...)
 		writeRedisMembers(ctx, pipe, config.GeoVolunteersKey, config.VolunteerHashKey, volunteers)
 		writeRedisMembers(ctx, pipe, config.GeoTasksKey, config.TaskHashKey, tasks)
@@ -64,6 +114,7 @@ func SearchRedis(ctx context.Context, config Config, volunteers, tasks []Indexed
 		return nil
 	})
 	if err != nil {
+		client.fallbacks.Add(1)
 		return nil
 	}
 	ids := append([]string{}, nearby.Val()...)

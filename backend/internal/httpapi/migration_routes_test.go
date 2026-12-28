@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/carrie-proane/HelpHive/backend/internal/dispatch"
 )
 
 // The original Express backend exposed 44 API routes and 10 unprefixed aliases.
@@ -16,7 +18,7 @@ func TestOriginalRouteRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	router := NewRouter(root, nil, nil)
+	router := NewRouter(root, nil, nil, dispatch.Runtime{})
 	routes := []string{
 		"POST /api/signup", "POST /api/login", "GET /api/me", "PUT /api/profile",
 		"GET /api/users/example/trust", "GET /users/example/trust", "GET /api/leaderboard",

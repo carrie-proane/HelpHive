@@ -50,15 +50,17 @@ func run() error {
 		}
 	}
 
+	runtime := dispatch.OpenRuntime()
+	defer runtime.Close()
 	server := &http.Server{
 		Addr:              config.HTTPAddress(),
-		Handler:           httpapi.NewRouter(public, pool, sessions),
+		Handler:           httpapi.NewRouter(public, pool, sessions, runtime),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	return serve(server, pool, os.Getenv("SEED_DEMO_DATA") == "true")
+	return serve(server, pool, runtime, os.Getenv("SEED_DEMO_DATA") == "true")
 }
 
-func serve(server *http.Server, pool *sql.DB, seedDemo bool) error {
+func serve(server *http.Server, pool *sql.DB, runtime dispatch.Runtime, seedDemo bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server.BaseContext = func(net.Listener) context.Context {
@@ -73,12 +75,11 @@ func serve(server *http.Server, pool *sql.DB, seedDemo bool) error {
 			if ctx.Err() != nil {
 				return
 			}
-			settings, err := dispatch.LoadConfig()
-			if err != nil {
-				log.Printf("Automatic task dispatch configuration is invalid: %v", err)
+			if runtime.Err != nil {
+				log.Printf("Automatic task dispatch configuration is invalid: %v", runtime.Err)
 				return
 			}
-			postgres.NewTaskStore(pool).RunTaskDispatchQueue(ctx, settings)
+			postgres.NewTaskStore(pool).RunTaskDispatchQueue(ctx, runtime.Config)
 		}()
 		defer func() {
 			stop()

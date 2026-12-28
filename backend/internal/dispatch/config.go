@@ -12,6 +12,7 @@ import (
 
 // Config contains the routing, spatial-index, and socket settings for dispatch.
 type Config struct {
+	redisClient         *redisIndex
 	H3Resolution        int
 	DefaultRadiusMeters float64
 	RouteTimeout        time.Duration
