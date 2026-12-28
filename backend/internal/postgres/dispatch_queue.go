@@ -144,6 +144,7 @@ func (s TaskStore) rankAutomaticVolunteers(ctx context.Context, id string, optio
 	}
 	defer rows.Close()
 	trust := make(map[string]float64)
+	var eligibleIDs []string
 	for rows.Next() {
 		var profile string
 		var score float64
@@ -151,11 +152,16 @@ func (s TaskStore) rankAutomaticVolunteers(ctx context.Context, id string, optio
 			return nil, err
 		}
 		trust[profile] = score
+		eligibleIDs = append(eligibleIDs, profile)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	roster, err := listTaskCandidates(ctx, tx)
+	if len(eligibleIDs) == 0 {
+		return nil, nil
+	}
+	// Decode only eligible profiles, retaining deterministic tie order.
+	roster, err := queryCandidates(ctx, tx, candidateSelection+" WHERE v.id = ANY($1::text[]) ORDER BY v.id", eligibleIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -98,8 +98,7 @@ func loadLiveWork(ctx context.Context, db interface {
 	return work, rows.Err()
 }
 
-func listTaskCandidates(ctx context.Context, tx *sql.Tx) ([]task.Candidate, error) {
-	rows, err := tx.QueryContext(ctx, `
+const candidateSelection = `
 		SELECT v.id, u.id, u.name, u.role, COALESCE(v.location::text, ''),
 		       COALESCE(v.communication_style, ''), COALESCE(v.availability, ''), COALESCE(v.base_location, ''),
 		       COALESCE(v.medical_training, ''), COALESCE(v.gov_id_last4, ''), COALESCE(v.emergency_contact_name, ''),
@@ -107,8 +106,18 @@ func listTaskCandidates(ctx context.Context, tx *sql.Tx) ([]task.Candidate, erro
 		       jsonb_build_object('Skills', v.skills, 'TechnicalSkills', v.technical_skills,
 		                          'Languages', v.languages, 'PreferredCauses', v.preferred_causes)
 		FROM volunteers v JOIN users u ON u.id = v.user_id
-		ORDER BY v.id
-	`)
+`
+
+func taskCandidateByProfile(ctx context.Context, tx *sql.Tx, id string) (task.Candidate, error) {
+	return scanCandidate(tx.QueryRowContext(ctx, candidateSelection+" WHERE v.id = $1", id))
+}
+
+func listTaskCandidates(ctx context.Context, tx *sql.Tx) ([]task.Candidate, error) {
+	return queryCandidates(ctx, tx, candidateSelection+" ORDER BY v.id")
+}
+
+func queryCandidates(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]task.Candidate, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +133,7 @@ func listTaskCandidates(ctx context.Context, tx *sql.Tx) ([]task.Candidate, erro
 	return candidates, rows.Err()
 }
 
-func scanCandidate(row *sql.Rows) (task.Candidate, error) {
+func scanCandidate(row interface{ Scan(...any) error }) (task.Candidate, error) {
 	var candidate task.Candidate
 	var point string
 	var raw []byte

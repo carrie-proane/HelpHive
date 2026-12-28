@@ -46,17 +46,13 @@ func (s TaskStore) rankAutomaticTasks(ctx context.Context, profileID string, opt
 	if err != nil || point == nil {
 		return task.Candidate{}, nil, err
 	}
-	roster, err := listTaskCandidates(ctx, tx)
+	candidate, err := taskCandidateByProfile(ctx, tx, profileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return task.Candidate{}, nil, nil
+	}
 	if err != nil {
 		return task.Candidate{}, nil, err
 	}
-	index := slices.IndexFunc(roster, func(candidate task.Candidate) bool {
-		return candidate.ProfileID == profileID
-	})
-	if index == -1 {
-		return task.Candidate{}, nil, nil
-	}
-	candidate := roster[index]
 	candidate.Coordinates = point
 	ids, err := redisDispatchMembers(ctx, tx, options, *point, false)
 	if err != nil {
@@ -129,15 +125,13 @@ func (s TaskStore) reserveDispatchOffer(ctx context.Context, entry rankedTask, c
 		return nil, false, err
 	}
 	previousPoint := candidate.Coordinates
-	roster, err := listTaskCandidates(ctx, tx)
+	candidate, err = taskCandidateByProfile(ctx, tx, candidate.ProfileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
-	position := slices.IndexFunc(roster, func(current task.Candidate) bool { return current.ProfileID == candidate.ProfileID })
-	if position < 0 {
-		return nil, false, nil
-	}
-	candidate = roster[position]
 	candidate.Coordinates = point
 	match, score, eligible := dispatch.ScoreOffer(work, candidate, trust, options)
 	if !eligible {
