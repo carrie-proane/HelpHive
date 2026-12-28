@@ -56,6 +56,27 @@ The Makefile prepares `.env` if needed, builds the Go backend and starts the ser
 | `make logs` | Follow application logs |
 | `make test` | Run the Go test suite from source |
 
+### Backend development
+
+| Command | What it runs |
+| --- | --- |
+| `make check` | Go vet, race detection and package coverage |
+| `make benchmark` | Volunteer ranking and HTTP middleware benchmarks with allocation counts |
+| `make integration` | Disposable Docker stack, migration regression, eight end-to-end workflows, parallel task-list benchmark and metrics checks |
+
+The integration suite uses loopback ports, a new database volume and local simulations for routing, Gemini and WhatsApp. It requires Bash, Go 1.26+, a C compiler, OpenSSL, curl and Docker Compose 2.24.4+. It removes its test stack on exit. GitHub Actions runs these checks on pull requests and pushes to main.
+
+### Logs and metrics
+
+Use `make logs` for JSON request logs. Match a browser's `X-Request-ID` response header to the `request_id` field. Logs record the route template, HTTP status and duration in milliseconds. Successful static files and health probes skip request logging.
+
+The source Compose stack publishes [Prometheus metrics](http://127.0.0.1:9090/metrics) on loopback. Set `METRICS_PORT` in `.env` to change the host port. A standalone Go process starts the extra listener when `METRICS_ADDR` is set, for example `127.0.0.1:9090`. Keep the listener on a private network.
+
+- Track 5xx responses with `sum by (route) (rate(helphive_http_requests_total{status=~"5.."}[5m]))`.
+- Check p95 latency with `histogram_quantile(0.95, sum by (le, route) (rate(helphive_http_request_duration_seconds_bucket[5m])))`. Stream durations include the connection lifetime.
+- Compare `helphive_db_in_use_connections` with `helphive_db_max_connections` and watch `helphive_db_wait_seconds_total` for contention. Each process allows 20 open and 5 idle PostgreSQL connections.
+- Watch `helphive_redis_pool_hits_total` for connection reuse and `helphive_redis_fallbacks_total` for failed index searches that fall back to PostgreSQL.
+
 ### Docker Compose without Make
 
 From the extracted release folder or source repository, copy `.env.example` to `.env` if it does not exist. Generate a random signing key and save it as `JWT_SECRET` in `.env`.
