@@ -25,7 +25,7 @@ type migrationClient struct {
 	http *http.Client
 }
 
-func (c migrationClient) request(t *testing.T, method, path, token, contentType string, body io.Reader, want int) []byte {
+func (c migrationClient) request(t testing.TB, method, path, token, contentType string, body io.Reader, want int) []byte {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, c.base+path, body)
 	if err != nil {
@@ -52,7 +52,7 @@ func (c migrationClient) request(t *testing.T, method, path, token, contentType 
 	return raw
 }
 
-func (c migrationClient) json(t *testing.T, method, path, token string, input any, want int) testJSON {
+func (c migrationClient) json(t testing.TB, method, path, token string, input any, want int) testJSON {
 	t.Helper()
 	var body io.Reader
 	if input != nil {
@@ -70,7 +70,7 @@ func (c migrationClient) json(t *testing.T, method, path, token string, input an
 	return result
 }
 
-func field(t *testing.T, value testJSON, key string) testJSON {
+func field(t testing.TB, value testJSON, key string) testJSON {
 	t.Helper()
 	result, ok := value[key].(map[string]any)
 	if !ok {
@@ -79,7 +79,7 @@ func field(t *testing.T, value testJSON, key string) testJSON {
 	return result
 }
 
-func e2eString(t *testing.T, value testJSON, key string) string {
+func e2eString(t testing.TB, value testJSON, key string) string {
 	t.Helper()
 	result, ok := value[key].(string)
 	if !ok || result == "" {
@@ -88,12 +88,12 @@ func e2eString(t *testing.T, value testJSON, key string) string {
 	return result
 }
 
-func (c migrationClient) login(t *testing.T, email, password string) testJSON {
+func (c migrationClient) login(t testing.TB, email, password string) testJSON {
 	t.Helper()
 	return c.json(t, "POST", "/api/login", "", testJSON{"email": email, "password": password}, 200)
 }
 
-func (c migrationClient) upload(t *testing.T, path, token, field, name string, data []byte) testJSON {
+func (c migrationClient) upload(t testing.TB, path, token, field, name string, data []byte) testJSON {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -355,4 +355,38 @@ func testWAV() []byte {
 	binary.Write(&b, binary.LittleEndian, uint32(sampleCount*2))
 	b.Write(make([]byte, sampleCount*2))
 	return b.Bytes()
+}
+
+// BenchmarkTaskFeed exercises authenticated database reads and JSON responses
+// over a real connection. Keep login and seed creation outside the timed loop.
+func BenchmarkTaskFeed(b *testing.B) {
+	base := strings.TrimRight(os.Getenv("HELPHIVE_E2E_URL"), "/")
+	if base == "" {
+		b.Skip("run make integration to benchmark an isolated stack")
+	}
+	c := migrationClient{base: base, http: &http.Client{Timeout: 10 * time.Second}}
+	session := c.login(b, "volunteer@helphive.org", "kindred123")
+	token := e2eString(b, session, "token")
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			req, err := http.NewRequestWithContext(b.Context(), "GET", base+"/api/tasks", nil)
+			if err != nil {
+				b.Error(err)
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			res, err := c.http.Do(req)
+			if err != nil {
+				b.Error(err)
+				return
+			}
+			_, err = io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != 200 {
+				b.Errorf("task list HTTP %d, read error %v", res.StatusCode, err)
+				return
+			}
+		}
+	})
 }

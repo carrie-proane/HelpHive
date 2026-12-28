@@ -1,4 +1,4 @@
-.PHONY: setup start stop restart logs test
+.PHONY: setup start stop restart logs test check benchmark integration
 .DEFAULT_GOAL := start
 
 setup:
@@ -35,3 +35,13 @@ logs:
 
 test:
 	cd backend && go test ./...
+
+check:
+	cd backend && go vet ./...
+	cd backend && go test -race -cover ./...
+
+benchmark:
+	cd backend && go test -run '^$$' -bench . -benchmem ./internal/task ./internal/httpapi
+
+integration:
+	bash scripts/test-integration.sh
